@@ -114,7 +114,8 @@ type Gentoo struct {
 // GentooRoot names one chroot and its writable build paths.
 type GentooRoot struct {
 	Name string `json:"name"`
-	// Source is the real chroot, mounted read-only as the overlay lower.
+	// Source is the real chroot. It is the overlay lower in ACL mode; with a
+	// Base clone it is only the read-only reference the clone came from.
 	Source string `json:"source"`
 	// Base is an optional user-owned reflink clone used as the overlay lower.
 	// Empty means Source is used directly and must be writable by the anneal

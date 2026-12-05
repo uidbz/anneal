@@ -52,6 +52,13 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-05 — gentoo: use the clone as the overlay lower
+- Pass `--overlay-src <lower>` before `--overlay`; bubblewrap 0.13 rejects a
+  bare `--overlay`, so `pretend`/`build` never reached emerge.
+- Regression tests cover ACL mode (`source` lower) and clone mode (`base`
+  lower). Docs use the `/var/lib/anneal` service home and show reusing the
+  clone's distfiles cache.
+
 ### 2026-11-22 — M18 follow-up: Schedules GUI + Matrix E2EE
 - New Schedules view (Ctrl+4; Settings moved to Ctrl+5) with job cards,
   create/edit form (schedule/timezone/prompt/work/session/permission/rules/

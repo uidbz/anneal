@@ -312,6 +312,7 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 		tmpMB = 16384
 	}
 	args := []string{
+		"--overlay-src", p.lower,
 		"--overlay", p.upper, p.work, "/",
 		"--uid", "0", "--gid", "0",
 		"--proc", "/proc",

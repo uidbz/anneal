@@ -70,10 +70,13 @@ rootless path work.
 ```sh
 unshare -Ur sh -c 'id'      # uid=0(root) inside the namespace
 bwrap --ro-bind / / true    # exit 0
+bwrap --version             # needs --overlay-src (0.13 tested)
 ```
 
 If these fail, the kernel/container has unprivileged user namespaces disabled.
-Fix that policy; do not fall back to running emerge as host root.
+Fix that policy; do not fall back to running emerge as host root. The tool
+binds the clone (or `source` in ACL mode) as the overlay lower with
+`--overlay-src`; older bubblewrap without that option cannot run builds.
 
 ## Configuration
 
@@ -88,22 +91,22 @@ Fix that policy; do not fall back to running emerge as host root.
         "name": "muslos",
         "source": "/mnt/muslos",
         "base": "/mnt/anneal-build/muslos",
-        "overlay_dir": "/home/anneal/.anneal/gentoo/muslos",
+        "overlay_dir": "/var/lib/anneal/.anneal/gentoo/muslos",
         "pkgdir": "/usr/portage/packages",
         "distdir": "/usr/portage/distfiles",
         "binpkg_dir": "/mnt/binhost/muslos",
-        "distfiles_dir": "/mnt/binhost/distfiles",
+        "distfiles_dir": "/mnt/anneal-build/muslos/usr/portage/distfiles",
         "emerge_args": ["--update", "--deep", "--newuse"]
       },
       {
         "name": "musloszen2",
         "source": "/mnt/musloszen2",
         "base": "/mnt/anneal-build/musloszen2",
-        "overlay_dir": "/home/anneal/.anneal/gentoo/musloszen2",
+        "overlay_dir": "/var/lib/anneal/.anneal/gentoo/musloszen2",
         "pkgdir": "/usr/portage/packages",
         "distdir": "/usr/portage/distfiles",
         "binpkg_dir": "/mnt/binhost/musloszen2",
-        "distfiles_dir": "/mnt/binhost/distfiles"
+        "distfiles_dir": "/mnt/anneal-build/musloszen2/usr/portage/distfiles"
       }
     ]
   }
@@ -112,13 +115,13 @@ Fix that policy; do not fall back to running emerge as host root.
 
 | key | meaning |
 |-----|---------|
-| `source` | real chroot, used as the read-only lower |
+| `source` | real chroot; the overlay lower when `base` is empty (ACL mode) |
 | `base` | optional user-owned clone/snapshot used as the overlay lower |
 | `overlay_dir` | host directory for `upper/` and `work/` |
 | `pkgdir` | path inside the chroot where the binpkg output is bind-mounted |
 | `distdir` | path inside the chroot for the shared distfiles cache |
 | `binpkg_dir` | host directory served to LAN clients |
-| `distfiles_dir` | shared download cache |
+| `distfiles_dir` | shared download cache; reuse `base/usr/portage/distfiles` to keep the snapshot's existing downloads |
 | `no_network` | unshare the network (only with cached distfiles) |
 | `features` | Portage FEATURES override (default `-userpriv -usersandbox buildpkg`) |
 | `emerge_args` | config-trusted extra emerge flags, e.g. `--update --deep --newuse` |
@@ -137,6 +140,7 @@ For `gentoo action=build root=muslos packages=["app-misc/hello"]`:
 
 ```text
 bwrap
+  --overlay-src <base, or source in ACL mode>
   --overlay <overlay>/upper <overlay>/work /
   --uid 0 --gid 0
   --proc /proc --dev /dev

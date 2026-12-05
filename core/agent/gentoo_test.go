@@ -59,6 +59,7 @@ func TestGentooPreflightAndArgs(t *testing.T) {
 	}
 	joined := strings.Join(args, " ")
 	for _, want := range []string{
+		"--overlay-src " + source,
 		"--overlay " + overlay + "/upper " + overlay + "/work /",
 		"--uid 0 --gid 0",
 		"--bind " + binpkg + " /var/cache/binpkgs",
@@ -74,6 +75,30 @@ func TestGentooPreflightAndArgs(t *testing.T) {
 	}
 	if strings.Contains(joined, "/bin/sh") || strings.Contains(joined, "bash -c") {
 		t.Fatalf("args use a shell: %s", joined)
+	}
+}
+
+func TestGentooOverlayUsesCloneAsLower(t *testing.T) {
+	root := config.GentooRoot{
+		Name: "muslos", Source: "/real/muslos", Base: "/clone/muslos",
+		OverlayDir: "/state/gentoo/muslos", BinpkgDir: "/binhost/muslos",
+		DistfilesDir: "/clone/muslos/usr/portage/distfiles",
+	}
+	r := &Runner{cfg: &config.Config{Gentoo: config.Gentoo{Enabled: true}}}
+	p, err := r.gentooPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := gentooBwrapArgs(r.cfg.Gentoo, root, p, "pretend", []string{"app-misc/hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--overlay-src /clone/muslos --overlay /state/gentoo/muslos/upper /state/gentoo/muslos/work /") {
+		t.Fatalf("clone is not the overlay lower:\n%s", joined)
+	}
+	if strings.Contains(joined, "--overlay-src /real/muslos") {
+		t.Fatalf("source used as lower despite base:\n%s", joined)
 	}
 }
 

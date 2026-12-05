@@ -133,7 +133,7 @@ type GentooRoot struct {
 	DistfilesDir string `json:"distfiles_dir,omitempty"`
 	// NoNetwork unshares the network namespace (distfiles must be cached).
 	NoNetwork  bool              `json:"no_network,omitempty"`
-	Features   string            `json:"features,omitempty"`    // default "-userpriv -usersandbox buildpkg"
+	Features   string            `json:"features,omitempty"`    // default "-userpriv -usersandbox -userfetch buildpkg"
 	EmergeArgs []string          `json:"emerge_args,omitempty"` // config-trusted flags, e.g. --update --deep --newuse
 	Env        map[string]string `json:"env,omitempty"`
 }

@@ -15,7 +15,7 @@ The design uses:
   chroot or ACLs granting the anneal user write access. Overlayfs needs to be
   able to copy up lower files, so the lower must be writable by the *mapped*
   user.
-- **a shared binpkg directory** — only `.gpkg.tar` output is published;
+- **a shared binpkg directory** — only `.gpkg.tar`/`.tbz2` output is published;
   nothing is merged into the real chroot by default.
 - **a validated tool** — package atoms are passed as argv, never through a
   shell; no arbitrary `emerge` options are exposed.
@@ -123,7 +123,7 @@ binds the clone (or `source` in ACL mode) as the overlay lower with
 | `binpkg_dir` | host directory served to LAN clients |
 | `distfiles_dir` | shared download cache; reuse `base/usr/portage/distfiles` to keep the snapshot's existing downloads |
 | `no_network` | unshare the network (only with cached distfiles) |
-| `features` | Portage FEATURES override (default `-userpriv -usersandbox buildpkg`) |
+| `features` | Portage FEATURES override (default `-userpriv -usersandbox -userfetch buildpkg`) |
 | `emerge_args` | config-trusted extra emerge flags, e.g. `--update --deep --newuse` |
 | `env` | extra environment variables inside the sandbox |
 
@@ -155,7 +155,7 @@ bwrap
   PATH=/usr/sbin:/usr/bin:/sbin:/bin
   PORTAGE_USERNAME=root PORTAGE_GRPNAME=root
   PORTAGE_TMPDIR=/dev/shm PORTAGE_TMPFS=/dev/shm BUILD_PREFIX=/dev/shm
-  FEATURES=-userpriv -usersandbox buildpkg
+  FEATURES=-userpriv -usersandbox -userfetch buildpkg
   /usr/bin/emerge --buildpkgonly --oneshot app-misc/hello
 ```
 
@@ -213,7 +213,7 @@ After the first manual `pretend` and `build` succeed, create a recurring job:
   "name": "Weekly Gentoo binhost",
   "schedule": "0 3 * * 0",
   "timezone": "Europe/Amsterdam",
-  "prompt": "Use the gentoo tool to preflight both roots. Then build @world for root muslos and root musloszen2 with action=build. Summarize new .gpkg.tar files and any failures. Reply with [SILENT] only if there was nothing to build and no errors.",
+  "prompt": "Use the gentoo tool to preflight both roots. Then build @world for root muslos and root musloszen2 with action=build. Summarize new .gpkg.tar/.tbz2 files and any failures. Reply with [SILENT] only if there was nothing to build and no errors.",
   "permission_mode": "dontAsk",
   "permission": {"gentoo": "allow"},
   "deliver": ["ntfy"],

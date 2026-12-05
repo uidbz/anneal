@@ -58,6 +58,10 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 - Regression tests cover ACL mode (`source` lower) and clone mode (`base`
   lower). Docs use the `/var/lib/anneal` service home and show reusing the
   clone's distfiles cache.
+- Pair `--disable-userns` with an explicit `--unshare-user` (bwrap does not
+  infer it from `--unshare-all`), and disable Portage `userfetch` alongside
+  `userpriv`/`usersandbox`: bwrap denies `setgroups`, so the fetch privilege
+  drop aborted before downloading. A real `app-misc/hello` build now passes.
 
 ### 2026-11-22 — M18 follow-up: Schedules GUI + Matrix E2EE
 - New Schedules view (Ctrl+4; Settings moved to Ctrl+5) with job cards,

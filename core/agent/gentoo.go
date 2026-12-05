@@ -30,7 +30,7 @@ type gentooInput struct {
 
 func (r *Runner) gentooTool() dive.Tool {
 	return dive.FuncTool("gentoo",
-		"Compile Gentoo packages in an isolated, rootless chroot using bubblewrap. Actions: preflight checks the root and bwrap; list shows configured roots; info runs emerge --info; pretend resolves atoms; build runs emerge --buildpkgonly --oneshot and publishes .gpkg.tar files to the configured binhost. No shell is used and package atoms are validated. The agent never runs as root: the sandbox uses a user namespace, a user-owned clone or ACL-enabled tree, and an overlay so the real chroot stays unchanged.",
+		"Compile Gentoo packages in an isolated, rootless chroot using bubblewrap. Actions: preflight checks the root and bwrap; list shows configured roots; info runs emerge --info; pretend resolves atoms; build runs emerge --buildpkgonly --oneshot and publishes .gpkg.tar/.tbz2 files to the configured binhost. No shell is used and package atoms are validated. The agent never runs as root: the sandbox uses a user namespace, a user-owned clone or ACL-enabled tree, and an overlay so the real chroot stays unchanged.",
 		func(ctx context.Context, in *gentooInput) (*dive.ToolResult, error) {
 			if !r.cfg.Gentoo.Enabled {
 				return dive.NewToolResultError("gentoo: disabled in config (gentoo.enabled)"), nil
@@ -306,7 +306,10 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 }
 
 func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, action string, packages []string) ([]string, error) {
-	features := firstNonEmpty(root.Features, "-userpriv -usersandbox buildpkg")
+	// userfetch/userpriv/usersandbox all drop privileges with setgroups(),
+	// which bwrap's user namespace disallows. The process is already the
+	// unprivileged service user outside the namespace, so disable them.
+	features := firstNonEmpty(root.Features, "-userpriv -usersandbox -userfetch buildpkg")
 	tmpMB := g.TmpfsMB
 	if tmpMB <= 0 {
 		tmpMB = 16384

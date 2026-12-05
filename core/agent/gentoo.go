@@ -418,6 +418,10 @@ func latestLog(dir string, since time.Time) string {
 		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".log") {
 			return nil
 		}
+		// summary.log is the elog digest, not the failing ebuild's build log.
+		if d.Name() == "summary.log" {
+			return nil
+		}
 		info, err := d.Info()
 		if err != nil || info.ModTime().Before(since.Add(-2*time.Second)) {
 			return nil

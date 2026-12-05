@@ -84,7 +84,7 @@ binds the clone (or `source` in ACL mode) as the overlay lower with
 {
   "gentoo": {
     "enabled": true,
-    "timeout_s": 7200,
+    "timeout_s": 21600,
     "tmpfs_mb": 16384,
     "roots": [
       {
@@ -127,6 +127,9 @@ binds the clone (or `source` in ACL mode) as the overlay lower with
 | `features` | Portage FEATURES override (default `-userpriv -usersandbox -userfetch -usersync buildpkg`) |
 | `emerge_args` | config-trusted extra emerge flags, e.g. `--update --deep --newuse` |
 | `env` | extra environment variables inside the sandbox |
+
+`timeout_s` is per tool invocation. A full `@world` binhost build needs several
+hours; the example uses 21600 (6h).
 
 Find the chroot's actual `PKGDIR`/`DISTDIR` with:
 
@@ -226,21 +229,21 @@ recurring job that syncs and rebuilds the world:
 ```json
 {
   "id": "gentoo-binhost",
-  "name": "Weekly Gentoo binhost",
-  "schedule": "0 3 * * 0",
+  "name": "Daily Gentoo binhost",
+  "schedule": "0 3 * * *",
   "timezone": "Europe/Amsterdam",
   "prompt": "Use the gentoo tool to sync root muslos (action=sync), then build @world with action=build. The build applies autounmask-continue and returns the tail of the Portage build log on failure. If it fails, diagnose from that log: retry action=build once for dependency, keyword, USE or fetch problems; for compile errors report the failing package, phase and key error lines without editing ebuilds. Summarize new .gpkg.tar/.tbz2 files and any failures. Reply with [SILENT] only if nothing was synced or built and there were no errors.",
   "permission_mode": "dontAsk",
   "permission": {"gentoo": "allow"},
   "deliver": ["ntfy"],
-  "timeout_s": 14400
+  "timeout_s": 21600
 }
 ```
 
 ```sh
-annealctl schedule add -id gentoo-binhost -name "Weekly Gentoo binhost" \
-  -schedule "0 3 * * 0" -timezone Europe/Amsterdam \
-  -permission-mode dontAsk -allow gentoo -deliver ntfy -timeout 14400 \
+annealctl schedule add -id gentoo-binhost -name "Daily Gentoo binhost" \
+  -schedule "0 3 * * *" -timezone Europe/Amsterdam \
+  -permission-mode dontAsk -allow gentoo -deliver ntfy -timeout 21600 \
   -prompt "Use the gentoo tool to sync root muslos, then build @world with action=build. Autounmask-continue is enabled and failed builds return the build-log tail; retry once for dependency/keyword/USE/fetch problems, report compile errors without editing ebuilds, and summarize new packages."
 ```
 

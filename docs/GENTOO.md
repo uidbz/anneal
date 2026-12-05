@@ -144,10 +144,12 @@ bwrap
   --overlay <overlay>/upper <overlay>/work /
   --uid 0 --gid 0
   --proc /proc --dev /dev
-  --size 16384MiB --tmpfs /dev/shm
+  --size 17179869184 --tmpfs /dev/shm
   --bind /mnt/binhost/muslos /usr/portage/packages
-  --bind /mnt/binhost/distfiles /usr/portage/distfiles
-  --unshare-all --share-net
+  --bind /mnt/anneal-build/muslos/usr/portage/distfiles /usr/portage/distfiles
+  --unshare-all --unshare-user
+  --disable-userns
+  --share-net
   --die-with-parent --new-session
   --clearenv
   PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -244,8 +246,9 @@ explicitly only for specific, reviewed commands.
   For untrusted or unattended jobs, pre-fetch distfiles and set
   `no_network: true`.
 - No shell is involved; package atoms and options are argv elements.
-- `--die-with-parent`, `--disable-userns`, and a timeout prevent orphan or
-  nested-namespace builds.
+- `--die-with-parent`, `--disable-userns` (paired explicitly with
+  `--unshare-user`; bubblewrap does not infer it from `--unshare-all`), and a
+  timeout prevent orphan or nested-namespace builds.
 - The audit log records action/root/packages/status/duration and new packages.
 
 If a build genuinely needs host privileges (for example mounting a loop

@@ -321,6 +321,10 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 		"--bind", p.binpkgDir, p.pkgDir,
 		"--bind", p.distfiles, p.distDir,
 		"--unshare-all",
+		// bwrap's --disable-userns check does not treat --unshare-all as
+		// implying --unshare-user; pass it explicitly or bwrap 0.13 aborts
+		// before exec.
+		"--unshare-user",
 		"--disable-userns",
 	}
 	if !root.NoNetwork {

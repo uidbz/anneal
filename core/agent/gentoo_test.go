@@ -64,7 +64,7 @@ func TestGentooPreflightAndArgs(t *testing.T) {
 		"--uid 0 --gid 0",
 		"--bind " + binpkg + " /var/cache/binpkgs",
 		"--bind " + distfiles + " /var/cache/distfiles",
-		"--unshare-all",
+		"--unshare-all --unshare-user --disable-userns",
 		"--setenv FEATURES -userpriv -usersandbox buildpkg",
 		"--buildpkgonly --oneshot app-misc/hello",
 		"--uid 0",

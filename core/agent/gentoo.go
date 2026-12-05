@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,14 +24,14 @@ import (
 var gentooAtomRe = regexp.MustCompile(`^(?:[<>=~!]+)?[A-Za-z0-9][A-Za-z0-9+_.:/-]*(\[[A-Za-z0-9_,!?+-]+\])?$`)
 
 type gentooInput struct {
-	Action   string   `json:"action" description:"preflight, list, info, pretend, or build" enum:"preflight,list,info,pretend,build"`
+	Action   string   `json:"action" description:"preflight, list, info, sync, pretend, or build" enum:"preflight,list,info,sync,pretend,build"`
 	Root     string   `json:"root,omitempty" description:"configured root name (for actions other than list)"`
 	Packages []string `json:"packages,omitempty" description:"package atoms, e.g. app-misc/hello"`
 }
 
 func (r *Runner) gentooTool() dive.Tool {
 	return dive.FuncTool("gentoo",
-		"Compile Gentoo packages in an isolated, rootless chroot using bubblewrap. Actions: preflight checks the root and bwrap; list shows configured roots; info runs emerge --info; pretend resolves atoms; build runs emerge --buildpkgonly --oneshot and publishes .gpkg.tar/.tbz2 files to the configured binhost. No shell is used and package atoms are validated. The agent never runs as root: the sandbox uses a user namespace, a user-owned clone or ACL-enabled tree, and an overlay so the real chroot stays unchanged.",
+		"Compile Gentoo packages in an isolated, rootless chroot using bubblewrap. Actions: preflight checks the root and bwrap; list shows configured roots; info runs emerge --info; sync runs emaint sync --auto; pretend resolves atoms; build runs emerge --buildpkgonly --oneshot with autounmask-continue and publishes .gpkg.tar/.tbz2 files to the configured binhost. Failed builds include the tail of the Portage build log. No shell is used and package atoms are validated. The agent never runs as root: the sandbox uses a user namespace, a user-owned clone or ACL-enabled tree, and an overlay so the real chroot stays unchanged.",
 		func(ctx context.Context, in *gentooInput) (*dive.ToolResult, error) {
 			if !r.cfg.Gentoo.Enabled {
 				return dive.NewToolResultError("gentoo: disabled in config (gentoo.enabled)"), nil
@@ -55,6 +56,11 @@ func (r *Runner) gentooTool() dive.Tool {
 				return dive.NewToolResultText(text), nil
 			case "info":
 				return r.gentooRun(ctx, root, "info", nil), nil
+			case "sync":
+				if root.NoNetwork {
+					return dive.NewToolResultError("gentoo: sync requires network; root " + root.Name + " has no_network=true"), nil
+				}
+				return r.gentooRun(ctx, root, "sync", nil), nil
 			case "pretend", "build":
 				if len(in.Packages) == 0 {
 					return dive.NewToolResultError("gentoo: packages are required for " + action), nil
@@ -66,7 +72,7 @@ func (r *Runner) gentooTool() dive.Tool {
 				}
 				return r.gentooRun(ctx, root, action, in.Packages), nil
 			default:
-				return dive.NewToolResultError("gentoo: action must be preflight|list|info|pretend|build"), nil
+				return dive.NewToolResultError("gentoo: action must be preflight|list|info|sync|pretend|build"), nil
 			}
 		},
 		dive.WithFuncToolAnnotations(&dive.ToolAnnotations{Title: "Gentoo chroot build"}))
@@ -127,6 +133,7 @@ type gentooPaths struct {
 	distDir    string
 	binpkgDir  string
 	distfiles  string
+	logDir     string
 }
 
 func (r *Runner) gentooPaths(root config.GentooRoot) (gentooPaths, error) {
@@ -148,6 +155,7 @@ func (r *Runner) gentooPaths(root config.GentooRoot) (gentooPaths, error) {
 	}
 	p.upper = filepath.Join(p.overlayDir, "upper")
 	p.work = filepath.Join(p.overlayDir, "work")
+	p.logDir = filepath.Join(p.overlayDir, "logs")
 	if p.overlayDir == "/" || p.work == "/" || filepath.Base(p.work) != "work" {
 		return p, fmt.Errorf("root %q: unsafe overlay_dir %q", root.Name, p.overlayDir)
 	}
@@ -195,7 +203,7 @@ func (r *Runner) gentooPreflight(root config.GentooRoot) (string, error) {
 	} else if err := writablePath(p.lower); err != nil {
 		return "", fmt.Errorf("clone %s is not writable (%v)", p.lower, err)
 	}
-	for _, dir := range []string{p.upper, p.work, p.binpkgDir, p.distfiles} {
+	for _, dir := range []string{p.upper, p.work, p.binpkgDir, p.distfiles, p.logDir} {
 		if err := writableDir(dir); err != nil {
 			return "", err
 		}
@@ -217,6 +225,7 @@ func (r *Runner) gentooPreflight(root config.GentooRoot) (string, error) {
 	fmt.Fprintf(&sb, "  overlay: %s\n", p.overlayDir)
 	fmt.Fprintf(&sb, "  binpkgs: %s -> %s\n", p.binpkgDir, p.pkgDir)
 	fmt.Fprintf(&sb, "  distfiles: %s -> %s\n", p.distfiles, p.distDir)
+	fmt.Fprintf(&sb, "  build logs: %s -> /var/log/portage\n", p.logDir)
 	fmt.Fprintf(&sb, "  network: %v\n", !root.NoNetwork)
 	return sb.String(), nil
 }
@@ -271,10 +280,14 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 	if runErr != nil {
 		errText = runErr.Error()
 	}
+	logPath := ""
+	if (action == "pretend" || action == "build") && runErr != nil {
+		logPath = latestLog(p.logDir, start)
+	}
 	appendGentooAudit(map[string]any{
 		"at": time.Now().UTC(), "action": action, "root": root.Name,
 		"packages": packages, "status": status, "error": errText,
-		"duration_s": int(duration.Seconds()), "binpkgs": newPkgs,
+		"duration_s": int(duration.Seconds()), "binpkgs": newPkgs, "log": logPath,
 	})
 	r.emit(map[string]any{"type": "gentoo.done", "action": action, "root": root.Name,
 		"status": status, "error": errText, "binpkgs": newPkgs})
@@ -302,14 +315,23 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 	if runErr != nil {
 		fmt.Fprintf(&sb, "\nerror: %v\n", runErr)
 	}
+	if logPath != "" {
+		fmt.Fprintf(&sb, "\nbuild log: %s\n", logPath)
+		if tail := tailText(logPath, 120, 64<<10); tail != "" {
+			sb.WriteString("last lines:\n")
+			sb.WriteString(tail)
+			sb.WriteString("\n")
+		}
+	}
 	return dive.NewToolResultText(sb.String())
 }
 
 func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, action string, packages []string) ([]string, error) {
-	// userfetch/userpriv/usersandbox all drop privileges with setgroups(),
-	// which bwrap's user namespace disallows. The process is already the
-	// unprivileged service user outside the namespace, so disable them.
-	features := firstNonEmpty(root.Features, "-userpriv -usersandbox -userfetch buildpkg")
+	// userfetch/userpriv/usersandbox/usersync all drop privileges with
+	// setgroups(), which bwrap's user namespace disallows. The process is
+	// already the unprivileged service user outside the namespace, so disable
+	// them.
+	features := firstNonEmpty(root.Features, "-userpriv -usersandbox -userfetch -usersync buildpkg")
 	tmpMB := g.TmpfsMB
 	if tmpMB <= 0 {
 		tmpMB = 16384
@@ -323,6 +345,8 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 		"--size", strconv.FormatInt(int64(tmpMB)<<20, 10), "--tmpfs", "/dev/shm",
 		"--bind", p.binpkgDir, p.pkgDir,
 		"--bind", p.distfiles, p.distDir,
+		"--dir", "/var/log/portage",
+		"--bind", p.logDir, "/var/log/portage",
 		"--unshare-all",
 		// bwrap's --disable-userns check does not treat --unshare-all as
 		// implying --unshare-user; pass it explicitly or bwrap 0.13 aborts
@@ -349,6 +373,7 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 		"--setenv", "PORTAGE_TMPDIR", "/dev/shm",
 		"--setenv", "PORTAGE_TMPFS", "/dev/shm",
 		"--setenv", "BUILD_PREFIX", "/dev/shm",
+		"--setenv", "PORTAGE_LOGDIR", "/var/log/portage",
 		"--setenv", "FEATURES", features,
 		"--chdir", "/",
 	)
@@ -356,22 +381,89 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 	for _, k := range keys {
 		args = append(args, "--setenv", k, root.Env[k])
 	}
-	args = append(args, "/usr/bin/emerge")
+	exe := "/usr/bin/emerge"
+	if action == "sync" {
+		exe = "/usr/sbin/emaint"
+	}
+	args = append(args, exe)
 	switch action {
 	case "info":
 		args = append(args, "--info")
+	case "sync":
+		args = append(args, "sync", "--auto")
 	case "pretend":
 		args = append(args, "--pretend", "--buildpkgonly")
 		args = append(args, root.EmergeArgs...)
 		args = append(args, packages...)
 	case "build":
 		args = append(args, "--buildpkgonly", "--oneshot")
+		if !root.NoAutounmask {
+			args = append(args, "--autounmask-continue=y")
+		}
 		args = append(args, root.EmergeArgs...)
 		args = append(args, packages...)
 	default:
 		return nil, fmt.Errorf("unknown action %q", action)
 	}
 	return args, nil
+}
+
+// latestLog returns the newest .log under dir that was touched after since.
+// Portage writes timestamped build logs under PORTAGE_LOGDIR; the bind keeps
+// them on the host after the sandbox exits.
+func latestLog(dir string, since time.Time) string {
+	var newest string
+	var newestMod time.Time
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".log") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil || info.ModTime().Before(since.Add(-2*time.Second)) {
+			return nil
+		}
+		if newest == "" || info.ModTime().After(newestMod) {
+			newest, newestMod = path, info.ModTime()
+		}
+		return nil
+	})
+	return newest
+}
+
+// tailText reads the last maxBytes of path and returns at most maxLines.
+// A partial first line from the byte seek is dropped.
+func tailText(path string, maxLines, maxBytes int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := int64(0)
+	if maxBytes > 0 && info.Size() > int64(maxBytes) {
+		start = info.Size() - int64(maxBytes)
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return ""
+	}
+	text := string(data)
+	if start > 0 {
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		}
+	}
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if maxLines > 0 && len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func writableDir(dir string) error {

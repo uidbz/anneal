@@ -131,11 +131,15 @@ type GentooRoot struct {
 	BinpkgDir string `json:"binpkg_dir"`
 	// DistfilesDir is a shared host download cache.
 	DistfilesDir string `json:"distfiles_dir,omitempty"`
-	// NoNetwork unshares the network namespace (distfiles must be cached).
-	NoNetwork  bool              `json:"no_network,omitempty"`
-	Features   string            `json:"features,omitempty"`    // default "-userpriv -usersandbox -userfetch buildpkg"
-	EmergeArgs []string          `json:"emerge_args,omitempty"` // config-trusted flags, e.g. --update --deep --newuse
-	Env        map[string]string `json:"env,omitempty"`
+	// NoNetwork unshares the network namespace (distfiles and sync need network).
+	NoNetwork bool `json:"no_network,omitempty"`
+	// NoAutounmask disables --autounmask-continue on build. It is enabled by
+	// default so unattended world updates can add keywords/USE/license changes
+	// to the overlay's /etc/portage and continue.
+	NoAutounmask bool              `json:"no_autounmask,omitempty"`
+	Features     string            `json:"features,omitempty"`    // default "-userpriv -usersandbox -userfetch -usersync buildpkg"
+	EmergeArgs   []string          `json:"emerge_args,omitempty"` // config-trusted flags, e.g. --update --deep --newuse
+	Env          map[string]string `json:"env,omitempty"`
 }
 
 // Tie configures the tie-backed episodic index (session_search).

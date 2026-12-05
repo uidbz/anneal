@@ -64,9 +64,11 @@ func TestGentooPreflightAndArgs(t *testing.T) {
 		"--uid 0 --gid 0",
 		"--bind " + binpkg + " /var/cache/binpkgs",
 		"--bind " + distfiles + " /var/cache/distfiles",
+		"--dir /var/log/portage --bind " + overlay + "/logs /var/log/portage",
 		"--unshare-all --unshare-user --disable-userns",
-		"--setenv FEATURES -userpriv -usersandbox -userfetch buildpkg",
-		"--buildpkgonly --oneshot app-misc/hello",
+		"--setenv FEATURES -userpriv -usersandbox -userfetch -usersync buildpkg",
+		"--setenv PORTAGE_LOGDIR /var/log/portage",
+		"--buildpkgonly --oneshot --autounmask-continue=y app-misc/hello",
 		"--uid 0",
 	} {
 		if !strings.Contains(joined, want) {
@@ -75,6 +77,52 @@ func TestGentooPreflightAndArgs(t *testing.T) {
 	}
 	if strings.Contains(joined, "/bin/sh") || strings.Contains(joined, "bash -c") {
 		t.Fatalf("args use a shell: %s", joined)
+	}
+}
+
+func TestGentooSyncAndNoAutounmask(t *testing.T) {
+	root := config.GentooRoot{
+		Name: "muslos", Source: "/real/muslos", Base: "/clone/muslos",
+		OverlayDir: "/state/gentoo/muslos", BinpkgDir: "/binhost/muslos",
+		DistfilesDir: "/clone/muslos/usr/portage/distfiles",
+	}
+	r := &Runner{cfg: &config.Config{Gentoo: config.Gentoo{Enabled: true}}}
+	p, err := r.gentooPaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := gentooBwrapArgs(r.cfg.Gentoo, root, p, "sync", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "/usr/sbin/emaint sync --auto") {
+		t.Fatalf("sync args:\n%s", joined)
+	}
+	if strings.Contains(joined, "/usr/bin/emerge") {
+		t.Fatalf("sync used emerge:\n%s", joined)
+	}
+
+	root.NoAutounmask = true
+	args, err = gentooBwrapArgs(r.cfg.Gentoo, root, p, "build", []string{"app-misc/hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(args, " "), "--autounmask-continue") {
+		t.Fatalf("no_autounmask still passed the flag")
+	}
+}
+
+func TestGentooTailText(t *testing.T) {
+	path := t.TempDir() + "/build.log"
+	if err := os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := tailText(path, 2, 1<<10); got != "two\nthree" {
+		t.Fatalf("tail = %q", got)
+	}
+	if got := tailText(path, 10, 8); got != "three" {
+		t.Fatalf("byte tail = %q", got)
 	}
 }
 

@@ -122,8 +122,9 @@ binds the clone (or `source` in ACL mode) as the overlay lower with
 | `distdir` | path inside the chroot for the shared distfiles cache |
 | `binpkg_dir` | host directory served to LAN clients |
 | `distfiles_dir` | shared download cache; reuse `base/usr/portage/distfiles` to keep the snapshot's existing downloads |
-| `no_network` | unshare the network (only with cached distfiles) |
-| `features` | Portage FEATURES override (default `-userpriv -usersandbox -userfetch buildpkg`) |
+| `no_network` | unshare the network (distfiles and `sync` need network) |
+| `no_autounmask` | disable `--autounmask-continue` on `build` (default false) |
+| `features` | Portage FEATURES override (default `-userpriv -usersandbox -userfetch -usersync buildpkg`) |
 | `emerge_args` | config-trusted extra emerge flags, e.g. `--update --deep --newuse` |
 | `env` | extra environment variables inside the sandbox |
 
@@ -147,6 +148,8 @@ bwrap
   --size 17179869184 --tmpfs /dev/shm
   --bind /mnt/binhost/muslos /usr/portage/packages
   --bind /mnt/anneal-build/muslos/usr/portage/distfiles /usr/portage/distfiles
+  --dir /var/log/portage
+  --bind <overlay>/logs /var/log/portage
   --unshare-all --unshare-user
   --disable-userns
   --share-net
@@ -155,8 +158,9 @@ bwrap
   PATH=/usr/sbin:/usr/bin:/sbin:/bin
   PORTAGE_USERNAME=root PORTAGE_GRPNAME=root
   PORTAGE_TMPDIR=/dev/shm PORTAGE_TMPFS=/dev/shm BUILD_PREFIX=/dev/shm
-  FEATURES=-userpriv -usersandbox -userfetch buildpkg
-  /usr/bin/emerge --buildpkgonly --oneshot app-misc/hello
+  PORTAGE_LOGDIR=/var/log/portage
+  FEATURES=-userpriv -usersandbox -userfetch -usersync buildpkg
+  /usr/bin/emerge --buildpkgonly --oneshot --autounmask-continue=y app-misc/hello
 ```
 
 `--buildpkgonly` builds and packages the requested package but does not merge
@@ -166,15 +170,26 @@ overlay (or cached in the persistent upper) and do not touch the real chroot.
 namespace. `/dev/shm` is a bounded tmpfs; `make.conf` settings such as
 `MAKEOPTS` still apply.
 
+`build` passes `--autounmask-continue=y` so unattended world updates can add
+the required keyword/USE/license settings to the overlay's `/etc/portage` and
+continue. It is deliberately confined to the overlay; the real chroot is not
+modified. Set `no_autounmask: true` on the root to opt out.
+
+Portage's build logs are redirected to `<overlay_dir>/logs` (bind-mounted at
+`/var/log/portage`), so they survive the sandbox. On failure the tool appends
+the log path and the last 120 lines to its result; that is what the scheduled
+job uses to diagnose mismatches instead of guessing from emerge's summary.
+
 The tool actions are:
 
 | action | behavior |
 |--------|----------|
 | `list` | configured roots |
-| `preflight` | check bwrap, source/base, overlay, binpkg and distfile paths |
+| `preflight` | check bwrap, source/base, overlay, binpkg, distfile and log paths |
 | `info` | `emerge --info` inside the sandbox |
+| `sync` | `emaint sync --auto` inside the sandbox (network required) |
 | `pretend` | `emerge --pretend --buildpkgonly <atoms>` |
-| `build` | `emerge --buildpkgonly --oneshot <atoms>` |
+| `build` | `emerge --buildpkgonly --oneshot --autounmask-continue=y <atoms>` |
 
 Atoms are validated (`app-misc/hello`, `=sys-devel/gcc-15.2.0`,
 `app-misc/hello[doc]`, `@world`, `@system`); options and shell metacharacters
@@ -205,7 +220,8 @@ rebuild it manually, run `emaint binhost --fix` inside the same sandbox.
 
 ## Scheduled binhost job
 
-After the first manual `pretend` and `build` succeed, create a recurring job:
+After the first manual `sync`, `pretend`, and `build` succeed, create a
+recurring job that syncs and rebuilds the world:
 
 ```json
 {
@@ -213,7 +229,7 @@ After the first manual `pretend` and `build` succeed, create a recurring job:
   "name": "Weekly Gentoo binhost",
   "schedule": "0 3 * * 0",
   "timezone": "Europe/Amsterdam",
-  "prompt": "Use the gentoo tool to preflight both roots. Then build @world for root muslos and root musloszen2 with action=build. Summarize new .gpkg.tar/.tbz2 files and any failures. Reply with [SILENT] only if there was nothing to build and no errors.",
+  "prompt": "Use the gentoo tool to sync root muslos (action=sync), then build @world with action=build. The build applies autounmask-continue and returns the tail of the Portage build log on failure. If it fails, diagnose from that log: retry action=build once for dependency, keyword, USE or fetch problems; for compile errors report the failing package, phase and key error lines without editing ebuilds. Summarize new .gpkg.tar/.tbz2 files and any failures. Reply with [SILENT] only if nothing was synced or built and there were no errors.",
   "permission_mode": "dontAsk",
   "permission": {"gentoo": "allow"},
   "deliver": ["ntfy"],
@@ -225,12 +241,17 @@ After the first manual `pretend` and `build` succeed, create a recurring job:
 annealctl schedule add -id gentoo-binhost -name "Weekly Gentoo binhost" \
   -schedule "0 3 * * 0" -timezone Europe/Amsterdam \
   -permission-mode dontAsk -allow gentoo -deliver ntfy -timeout 14400 \
-  -prompt "Use the gentoo tool to preflight both roots, build @world for muslos and musloszen2, and summarize new packages and failures. Reply [SILENT] if nothing changed."
+  -prompt "Use the gentoo tool to sync root muslos, then build @world with action=build. Autounmask-continue is enabled and failed builds return the build-log tail; retry once for dependency/keyword/USE/fetch problems, report compile errors without editing ebuilds, and summarize new packages."
 ```
 
 The job runs unattended. `dontAsk` means the model cannot invent a shell
 command; the only write path is the validated `gentoo` tool. Allow `bash`
 explicitly only for specific, reviewed commands.
+
+The sync uses the chroot's `repos.conf`. If `emaint sync --auto` reports
+`Unknown module 'gentoo-portage'`, the configured rsync mirror is stale or no
+longer serves rsync; set `sync-type = webrsync` (or `git`) with a working
+`sync-uri` in the chroot's `repos.conf` and run the job again.
 
 ## Security model
 
@@ -238,9 +259,11 @@ explicitly only for specific, reviewed commands.
   uid 0 inside maps to the unprivileged outside user.
 - The real chroot is readable, not writable, in clone mode. In ACL mode the
   service user can write it; that is the trade-off for avoiding a clone.
-- Only the overlay, the binpkg output, the distfiles cache, and `/dev`,
-  `/proc`, `/dev/shm` are visible. `$HOME`, the repo, SSH keys, and the Docker
-  socket are not bind-mounted.
+- Only the overlay, the binpkg output, the distfiles cache, the build-log
+  directory, and `/dev`, `/proc`, `/dev/shm` are visible. `$HOME`, the repo,
+  SSH keys, and the Docker socket are not bind-mounted. `sync` updates the
+  repo inside the persistent overlay upper; `build` autounmask changes land in
+  the same overlay's `/etc/portage`, never in the real chroot.
 - Ebuilds run as pseudo-root inside the namespace. They can write the overlay
   and network-fetch, but cannot chown host files or load host kernel modules.
   For untrusted or unattended jobs, pre-fetch distfiles and set
@@ -249,7 +272,8 @@ explicitly only for specific, reviewed commands.
 - `--die-with-parent`, `--disable-userns` (paired explicitly with
   `--unshare-user`; bubblewrap does not infer it from `--unshare-all`), and a
   timeout prevent orphan or nested-namespace builds.
-- The audit log records action/root/packages/status/duration and new packages.
+- The audit log records action/root/packages/status/duration, new packages,
+  and the build-log path on failure.
 
 If a build genuinely needs host privileges (for example mounting a loop
 device), run that one operation as a separate, fixed root helper with an

@@ -60,8 +60,14 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
   clone's distfiles cache.
 - Pair `--disable-userns` with an explicit `--unshare-user` (bwrap does not
   infer it from `--unshare-all`), and disable Portage `userfetch` alongside
-  `userpriv`/`usersandbox`: bwrap denies `setgroups`, so the fetch privilege
-  drop aborted before downloading. A real `app-misc/hello` build now passes.
+  `userpriv`/`usersandbox`/`usersync`: bwrap denies `setgroups`, so the
+  privilege drops aborted before downloading. A real `app-misc/hello` build
+  now passes.
+- Add `gentoo action=sync` (`emaint sync --auto`), persist build logs via
+  `PORTAGE_LOGDIR` under the overlay, and return the newest log tail on
+  failure. `build` enables `--autounmask-continue=y` by default so unattended
+  keyword/USE/license changes are applied in the overlay and the build
+  continues; `no_autounmask` opts out.
 
 ### 2026-11-22 — M18 follow-up: Schedules GUI + Matrix E2EE
 - New Schedules view (Ctrl+4; Settings moved to Ctrl+5) with job cards,

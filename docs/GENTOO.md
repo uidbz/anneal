@@ -96,7 +96,7 @@ binds the clone (or `source` in ACL mode) as the overlay lower with
         "distdir": "/usr/portage/distfiles",
         "binpkg_dir": "/mnt/binhost/muslos",
         "distfiles_dir": "/mnt/anneal-build/muslos/usr/portage/distfiles",
-        "emerge_args": ["--update", "--deep", "--newuse"]
+        "emerge_args": ["--update", "--deep", "--newuse", "--with-bdeps=y"]
       },
       {
         "name": "musloszen2",
@@ -125,7 +125,7 @@ binds the clone (or `source` in ACL mode) as the overlay lower with
 | `no_network` | unshare the network (distfiles and `sync` need network) |
 | `no_autounmask` | disable `--autounmask-continue` on `build` (default false) |
 | `features` | Portage FEATURES override (default `-userpriv -usersandbox -userfetch -usersync buildpkg`) |
-| `emerge_args` | config-trusted extra emerge flags, e.g. `--update --deep --newuse` |
+| `emerge_args` | config-trusted extra emerge flags, e.g. `--update --deep --newuse --with-bdeps=y` |
 | `env` | extra environment variables inside the sandbox |
 
 `timeout_s` is per tool invocation. A full `@world` binhost build needs several
@@ -177,6 +177,11 @@ After a sync, Portage may print “An update to portage is available”. Run
 `bootstrap` before `build @world`: it merges the latest `sys-apps/portage`
 into the overlay (not the real chroot), so the world build runs with the new
 Portage. The action is a no-op when Portage is already current.
+
+For binhosts the recommended `emerge_args` are `--update --deep --newuse
+--with-bdeps=y`; `--with-bdeps=y` keeps build-time dependencies in the graph,
+which matters when only binary packages are published. Interactive flags such
+as `-a`/`--ask` and `-v` are not used in unattended runs.
 
 `build` passes `--autounmask-continue=y` so unattended world updates can add
 the required keyword/USE/license settings to the overlay's `/etc/portage` and

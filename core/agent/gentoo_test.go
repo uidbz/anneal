@@ -99,6 +99,9 @@ func TestGentooSyncAndNoAutounmask(t *testing.T) {
 	if !strings.Contains(joined, "/usr/sbin/emaint sync --auto") {
 		t.Fatalf("sync args:\n%s", joined)
 	}
+	if !strings.Contains(joined, "--setenv EIX_SYNC_RUNNING 1") {
+		t.Fatalf("sync does not skip the eix postsync hook:\n%s", joined)
+	}
 	if strings.Contains(joined, "/usr/bin/emerge") {
 		t.Fatalf("sync used emerge:\n%s", joined)
 	}

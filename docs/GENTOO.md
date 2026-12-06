@@ -190,7 +190,7 @@ The tool actions are:
 | `list` | configured roots |
 | `preflight` | check bwrap, source/base, overlay, binpkg, distfile and log paths |
 | `info` | `emerge --info` inside the sandbox |
-| `sync` | `emaint sync --auto` inside the sandbox (network required) |
+| `sync` | `emaint sync --auto` inside the sandbox (network required); the eix post-sync hook is skipped because it drops privileges with `setgroups` |
 | `pretend` | `emerge --pretend --buildpkgonly <atoms>` |
 | `build` | `emerge --buildpkgonly --oneshot --autounmask-continue=y <atoms>` |
 

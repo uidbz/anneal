@@ -68,6 +68,10 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
   failure. `build` enables `--autounmask-continue=y` by default so unattended
   keyword/USE/license changes are applied in the overlay and the build
   continues; `no_autounmask` opts out.
+- Skip eix's postsync hook for sync (`EIX_SYNC_RUNNING=1`): it drops
+  privileges with `setgroups`, which bwrap denies, so an otherwise successful
+  sync exited nonzero. Full command output is also persisted under
+  `<overlay>/logs/cmd/` with a bounded inline tail.
 
 ### 2026-11-22 — M18 follow-up: Schedules GUI + Matrix E2EE
 - New Schedules view (Ctrl+4; Settings moved to Ctrl+5) with job cards,

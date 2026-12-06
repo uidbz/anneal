@@ -416,6 +416,12 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 	for _, k := range keys {
 		args = append(args, "--setenv", k, root.Env[k])
 	}
+	if action == "sync" {
+		// eix's postsync hook drops privileges with setgroups, which bwrap
+		// denies. The eix cache is not needed for builds; make the hook a
+		// no-op so a successful repo sync exits 0.
+		args = append(args, "--setenv", "EIX_SYNC_RUNNING", "1")
+	}
 	exe := "/usr/bin/emerge"
 	if action == "sync" {
 		exe = "/usr/sbin/emaint"

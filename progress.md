@@ -72,6 +72,8 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
   privileges with `setgroups`, which bwrap denies, so an otherwise successful
   sync exited nonzero. Full command output is also persisted under
   `<overlay>/logs/cmd/` with a bounded inline tail.
+- Add `gentoo action=bootstrap` (`emerge --oneshot sys-apps/portage`) so the
+  daily job updates Portage in the overlay before building `@world`.
 
 ### 2026-11-22 — M18 follow-up: Schedules GUI + Matrix E2EE
 - New Schedules view (Ctrl+4; Settings moved to Ctrl+5) with job cards,

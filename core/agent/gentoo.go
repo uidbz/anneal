@@ -24,14 +24,14 @@ import (
 var gentooAtomRe = regexp.MustCompile(`^(?:[<>=~!]+)?[A-Za-z0-9][A-Za-z0-9+_.:/-]*(\[[A-Za-z0-9_,!?+-]+\])?$`)
 
 type gentooInput struct {
-	Action   string   `json:"action" description:"preflight, list, info, sync, pretend, or build" enum:"preflight,list,info,sync,pretend,build"`
+	Action   string   `json:"action" description:"preflight, list, info, sync, bootstrap, pretend, or build" enum:"preflight,list,info,sync,bootstrap,pretend,build"`
 	Root     string   `json:"root,omitempty" description:"configured root name (for actions other than list)"`
 	Packages []string `json:"packages,omitempty" description:"package atoms, e.g. app-misc/hello"`
 }
 
 func (r *Runner) gentooTool() dive.Tool {
 	return dive.FuncTool("gentoo",
-		"Compile Gentoo packages in an isolated, rootless chroot using bubblewrap. Actions: preflight checks the root and bwrap; list shows configured roots; info runs emerge --info; sync runs emaint sync --auto; pretend resolves atoms; build runs emerge --buildpkgonly --oneshot with autounmask-continue and publishes .gpkg.tar/.tbz2 files to the configured binhost. Failed builds include the tail of the Portage build log. No shell is used and package atoms are validated. The agent never runs as root: the sandbox uses a user namespace, a user-owned clone or ACL-enabled tree, and an overlay so the real chroot stays unchanged.",
+		"Compile Gentoo packages in an isolated, rootless chroot using bubblewrap. Actions: preflight checks the root and bwrap; list shows configured roots; info runs emerge --info; sync runs emaint sync --auto; bootstrap merges the latest sys-apps/portage into the overlay; pretend resolves atoms; build runs emerge --buildpkgonly --oneshot with autounmask-continue and publishes .gpkg.tar/.tbz2 files to the configured binhost. Run bootstrap after sync when Portage reports an update, before building @world. Failed builds include the tail of the Portage build log. No shell is used and package atoms are validated. The agent never runs as root: the sandbox uses a user namespace, a user-owned clone or ACL-enabled tree, and an overlay so the real chroot stays unchanged.",
 		func(ctx context.Context, in *gentooInput) (*dive.ToolResult, error) {
 			if !r.cfg.Gentoo.Enabled {
 				return dive.NewToolResultError("gentoo: disabled in config (gentoo.enabled)"), nil
@@ -61,6 +61,8 @@ func (r *Runner) gentooTool() dive.Tool {
 					return dive.NewToolResultError("gentoo: sync requires network; root " + root.Name + " has no_network=true"), nil
 				}
 				return r.gentooRun(ctx, root, "sync", nil), nil
+			case "bootstrap":
+				return r.gentooRun(ctx, root, "bootstrap", nil), nil
 			case "pretend", "build":
 				if len(in.Packages) == 0 {
 					return dive.NewToolResultError("gentoo: packages are required for " + action), nil
@@ -72,7 +74,7 @@ func (r *Runner) gentooTool() dive.Tool {
 				}
 				return r.gentooRun(ctx, root, action, in.Packages), nil
 			default:
-				return dive.NewToolResultError("gentoo: action must be preflight|list|info|sync|pretend|build"), nil
+				return dive.NewToolResultError("gentoo: action must be preflight|list|info|sync|bootstrap|pretend|build"), nil
 			}
 		},
 		dive.WithFuncToolAnnotations(&dive.ToolAnnotations{Title: "Gentoo chroot build"}))
@@ -294,7 +296,7 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 		status = "failed"
 	}
 	newPkgs := []string{}
-	if action == "build" {
+	if action == "build" || action == "bootstrap" {
 		newPkgs = listNewPackages(p.binpkgDir, start)
 	}
 	errText := ""
@@ -302,7 +304,7 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 		errText = runErr.Error()
 	}
 	logPath := ""
-	if (action == "pretend" || action == "build") && runErr != nil {
+	if (action == "pretend" || action == "build" || action == "bootstrap") && runErr != nil {
 		logPath = latestLog(p.logDir, start)
 	}
 	appendGentooAudit(map[string]any{
@@ -432,6 +434,12 @@ func gentooBwrapArgs(g config.Gentoo, root config.GentooRoot, p gentooPaths, act
 		args = append(args, "--info")
 	case "sync":
 		args = append(args, "sync", "--auto")
+	case "bootstrap":
+		args = append(args, "--oneshot")
+		if !root.NoAutounmask {
+			args = append(args, "--autounmask-continue=y")
+		}
+		args = append(args, "sys-apps/portage")
 	case "pretend":
 		args = append(args, "--pretend", "--buildpkgonly")
 		args = append(args, root.EmergeArgs...)

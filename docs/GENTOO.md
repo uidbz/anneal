@@ -173,6 +173,11 @@ overlay (or cached in the persistent upper) and do not touch the real chroot.
 namespace. `/dev/shm` is a bounded tmpfs; `make.conf` settings such as
 `MAKEOPTS` still apply.
 
+After a sync, Portage may print “An update to portage is available”. Run
+`bootstrap` before `build @world`: it merges the latest `sys-apps/portage`
+into the overlay (not the real chroot), so the world build runs with the new
+Portage. The action is a no-op when Portage is already current.
+
 `build` passes `--autounmask-continue=y` so unattended world updates can add
 the required keyword/USE/license settings to the overlay's `/etc/portage` and
 continue. It is deliberately confined to the overlay; the real chroot is not
@@ -191,6 +196,7 @@ The tool actions are:
 | `preflight` | check bwrap, source/base, overlay, binpkg, distfile and log paths |
 | `info` | `emerge --info` inside the sandbox |
 | `sync` | `emaint sync --auto` inside the sandbox (network required); the eix post-sync hook is skipped because it drops privileges with `setgroups` |
+| `bootstrap` | `emerge --oneshot sys-apps/portage` — merges the latest Portage into the overlay |
 | `pretend` | `emerge --pretend --buildpkgonly <atoms>` |
 | `build` | `emerge --buildpkgonly --oneshot --autounmask-continue=y <atoms>` |
 
@@ -232,7 +238,7 @@ recurring job that syncs and rebuilds the world:
   "name": "Daily Gentoo binhost",
   "schedule": "0 3 * * *",
   "timezone": "Europe/Amsterdam",
-  "prompt": "Use the gentoo tool to sync root muslos (action=sync), then build @world with action=build. The build applies autounmask-continue and returns the tail of the Portage build log on failure. If it fails, diagnose from that log: retry action=build once for dependency, keyword, USE or fetch problems; for compile errors report the failing package, phase and key error lines without editing ebuilds. Summarize new .gpkg.tar/.tbz2 files and any failures. Reply with [SILENT] only if nothing was synced or built and there were no errors.",
+  "prompt": "Use the gentoo tool to sync root muslos (action=sync). If sync fails, report the error and stop; do not build from a stale repo. Then run action=bootstrap to merge the latest sys-apps/portage into the overlay, then build @world with action=build. The build applies autounmask-continue and returns the tail of the Portage build log on failure. If it fails, diagnose from that log: retry action=build once for dependency, keyword, USE or fetch problems; for compile errors report the failing package, phase and key error lines without editing ebuilds. Summarize new .gpkg.tar/.tbz2 files and any failures. Reply with [SILENT] only if nothing was synced or built and there were no errors.",
   "permission_mode": "dontAsk",
   "permission": {"gentoo": "allow"},
   "deliver": ["ntfy"],
@@ -244,7 +250,7 @@ recurring job that syncs and rebuilds the world:
 annealctl schedule add -id gentoo-binhost -name "Daily Gentoo binhost" \
   -schedule "0 3 * * *" -timezone Europe/Amsterdam \
   -permission-mode dontAsk -allow gentoo -deliver ntfy -timeout 21600 \
-  -prompt "Use the gentoo tool to sync root muslos, then build @world with action=build. Autounmask-continue is enabled and failed builds return the build-log tail; retry once for dependency/keyword/USE/fetch problems, report compile errors without editing ebuilds, and summarize new packages."
+  -prompt "Use the gentoo tool to sync root muslos, update sys-apps/portage with action=bootstrap, then build @world with action=build. Autounmask-continue is enabled and failed builds return the build-log tail; retry once for dependency/keyword/USE/fetch problems, report compile errors without editing ebuilds, and summarize new packages."
 ```
 
 The job runs unattended. `dontAsk` means the model cannot invent a shell

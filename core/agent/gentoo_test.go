@@ -106,6 +106,18 @@ func TestGentooSyncAndNoAutounmask(t *testing.T) {
 		t.Fatalf("sync used emerge:\n%s", joined)
 	}
 
+	args, err = gentooBwrapArgs(r.cfg.Gentoo, root, p, "bootstrap", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined = strings.Join(args, " ")
+	if !strings.Contains(joined, "/usr/bin/emerge --oneshot --autounmask-continue=y sys-apps/portage") {
+		t.Fatalf("bootstrap args:\n%s", joined)
+	}
+	if strings.Contains(joined, "--buildpkgonly") {
+		t.Fatalf("bootstrap must merge, not buildpkgonly:\n%s", joined)
+	}
+
 	root.NoAutounmask = true
 	args, err = gentooBwrapArgs(r.cfg.Gentoo, root, p, "build", []string{"app-misc/hello"})
 	if err != nil {

@@ -134,6 +134,7 @@ type gentooPaths struct {
 	binpkgDir  string
 	distfiles  string
 	logDir     string
+	cmdLogDir  string
 }
 
 func (r *Runner) gentooPaths(root config.GentooRoot) (gentooPaths, error) {
@@ -156,6 +157,7 @@ func (r *Runner) gentooPaths(root config.GentooRoot) (gentooPaths, error) {
 	p.upper = filepath.Join(p.overlayDir, "upper")
 	p.work = filepath.Join(p.overlayDir, "work")
 	p.logDir = filepath.Join(p.overlayDir, "logs")
+	p.cmdLogDir = filepath.Join(p.logDir, "cmd")
 	if p.overlayDir == "/" || p.work == "/" || filepath.Base(p.work) != "work" {
 		return p, fmt.Errorf("root %q: unsafe overlay_dir %q", root.Name, p.overlayDir)
 	}
@@ -203,7 +205,7 @@ func (r *Runner) gentooPreflight(root config.GentooRoot) (string, error) {
 	} else if err := writablePath(p.lower); err != nil {
 		return "", fmt.Errorf("clone %s is not writable (%v)", p.lower, err)
 	}
-	for _, dir := range []string{p.upper, p.work, p.binpkgDir, p.distfiles, p.logDir} {
+	for _, dir := range []string{p.upper, p.work, p.binpkgDir, p.distfiles, p.logDir, p.cmdLogDir} {
 		if err := writableDir(dir); err != nil {
 			return "", err
 		}
@@ -226,6 +228,7 @@ func (r *Runner) gentooPreflight(root config.GentooRoot) (string, error) {
 	fmt.Fprintf(&sb, "  binpkgs: %s -> %s\n", p.binpkgDir, p.pkgDir)
 	fmt.Fprintf(&sb, "  distfiles: %s -> %s\n", p.distfiles, p.distDir)
 	fmt.Fprintf(&sb, "  build logs: %s -> /var/log/portage\n", p.logDir)
+	fmt.Fprintf(&sb, "  command logs: %s\n", p.cmdLogDir)
 	fmt.Fprintf(&sb, "  network: %v\n", !root.NoNetwork)
 	return sb.String(), nil
 }
@@ -259,12 +262,30 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 
 	r.emit(map[string]any{"type": "gentoo.start", "action": action, "root": root.Name, "packages": packages})
 	start := time.Now()
+	cmdLogPath := ""
+	var cmdLog *os.File
+	if err := os.MkdirAll(p.cmdLogDir, 0o755); err == nil {
+		cmdLogPath = filepath.Join(p.cmdLogDir, fmt.Sprintf("%s-%d.log", action, time.Now().UnixNano()))
+		if f, err := os.OpenFile(cmdLogPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644); err == nil {
+			cmdLog = f
+		} else {
+			cmdLogPath = ""
+		}
+	}
 	cmd := exec.CommandContext(runCtx, p.bwrap, args...)
 	var out limitedBuffer
 	out.max = 1 << 20
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	if cmdLog != nil {
+		mw := io.MultiWriter(&out, cmdLog)
+		cmd.Stdout, cmd.Stderr = mw, mw
+	} else {
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+	}
 	runErr := cmd.Run()
+	if cmdLog != nil {
+		_ = cmdLog.Close()
+	}
 	duration := time.Since(start)
 	status := "ok"
 	if runCtx.Err() == context.DeadlineExceeded {
@@ -287,7 +308,8 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 	appendGentooAudit(map[string]any{
 		"at": time.Now().UTC(), "action": action, "root": root.Name,
 		"packages": packages, "status": status, "error": errText,
-		"duration_s": int(duration.Seconds()), "binpkgs": newPkgs, "log": logPath,
+		"duration_s": int(duration.Seconds()), "binpkgs": newPkgs,
+		"log": logPath, "cmd_log": cmdLogPath,
 	})
 	r.emit(map[string]any{"type": "gentoo.done", "action": action, "root": root.Name,
 		"status": status, "error": errText, "binpkgs": newPkgs})
@@ -299,8 +321,11 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 	}
 	body := out.String()
 	if body != "" {
+		// Long rsync/emerge runs can produce megabytes; the full output is in
+		// the command log. Keep the inline result small enough for the model
+		// and the transcript, while preserving the failing tail.
 		sb.WriteString("\n")
-		sb.WriteString(body)
+		sb.WriteString(tailString(body, 160, 32<<10))
 	}
 	if len(newPkgs) > 0 {
 		sb.WriteString("\nnew binary packages:\n")
@@ -321,6 +346,16 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 			sb.WriteString("last lines:\n")
 			sb.WriteString(tail)
 			sb.WriteString("\n")
+		}
+	}
+	if cmdLogPath != "" && cmdLogPath != logPath {
+		fmt.Fprintf(&sb, "\ncommand log: %s\n", cmdLogPath)
+		if runErr != nil && logPath == "" {
+			if tail := tailText(cmdLogPath, 120, 64<<10); tail != "" {
+				sb.WriteString("last lines:\n")
+				sb.WriteString(tail)
+				sb.WriteString("\n")
+			}
 		}
 	}
 	return dive.NewToolResultText(sb.String())
@@ -415,7 +450,16 @@ func latestLog(dir string, since time.Time) string {
 	var newest string
 	var newestMod time.Time
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".log") {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == "cmd" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".log") {
 			return nil
 		}
 		// summary.log is the elog digest, not the failing ebuild's build log.
@@ -432,6 +476,21 @@ func latestLog(dir string, since time.Time) string {
 		return nil
 	})
 	return newest
+}
+
+// tailString returns at most maxLines/maxBytes from the end of s.
+func tailString(s string, maxLines, maxBytes int) string {
+	if maxBytes > 0 && len(s) > maxBytes {
+		s = s[len(s)-maxBytes:]
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+	}
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if maxLines > 0 && len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // tailText reads the last maxBytes of path and returns at most maxLines.

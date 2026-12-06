@@ -245,7 +245,9 @@ func (r *Runner) gentooRun(ctx context.Context, root config.GentooRoot, action s
 	}
 	// overlayfs requires an empty work directory; a crashed previous run can
 	// leave index files there. The upper (build changes) is preserved.
-	if err := os.RemoveAll(p.work); err != nil {
+	// Overlayfs creates its internal work/work directory with mode 000; an
+	// unprivileged RemoveAll cannot traverse it, so chmod first.
+	if err := removeAllForce(p.work); err != nil {
 		return dive.NewToolResultError("gentoo: clean overlay work dir: " + err.Error())
 	}
 	if err := os.MkdirAll(p.work, 0o755); err != nil {
@@ -541,6 +543,23 @@ func tailText(path string, maxLines, maxBytes int) string {
 		lines = lines[len(lines)-maxLines:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// removeAllForce removes path after making its directory tree traversable.
+// Overlayfs leaves an internal work/work directory with mode 000, which an
+// unprivileged os.RemoveAll cannot open.
+func removeAllForce(path string) error {
+	_ = os.Chmod(path, 0o700)
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(path)
 }
 
 func writableDir(dir string) error {

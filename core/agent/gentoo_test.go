@@ -128,6 +128,24 @@ func TestGentooSyncAndNoAutounmask(t *testing.T) {
 	}
 }
 
+func TestRemoveAllForce(t *testing.T) {
+	work := t.TempDir() + "/work"
+	nested := work + "/work"
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(nested, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(nested, 0o755) })
+	if err := removeAllForce(work); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Fatalf("work dir still exists: %v", err)
+	}
+}
+
 func TestGentooTailText(t *testing.T) {
 	path := t.TempDir() + "/build.log"
 	if err := os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0o644); err != nil {

@@ -76,6 +76,9 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
   daily job updates Portage in the overlay before building `@world`.
 - Recommend `--with-bdeps=y` alongside `--update --deep --newuse` for binhost
   world builds so build-time dependencies stay in the graph.
+- Make overlay workdir cleanup chmod the tree before removal: overlayfs
+  leaves its internal `work/work` at mode 000, which an unprivileged
+  `os.RemoveAll` cannot traverse.
 
 ### 2026-11-22 — M18 follow-up: Schedules GUI + Matrix E2EE
 - New Schedules view (Ctrl+4; Settings moved to Ctrl+5) with job cards,

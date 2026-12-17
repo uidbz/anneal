@@ -520,7 +520,24 @@ func (s *shell) handleEvent(e map[string]any) {
 			s.backendChip.Refresh()
 		}
 		s.addNotice("⚠ disconnected from backend " + str(e["backend"]) +
-			" — restart anneal to reconnect")
+			" — reconnecting…")
+	case "backend.reconnecting":
+		s.setRunState("Reconnecting to backend…", colorWarn, false)
+		if s.backendChip != nil {
+			s.backendChip.dot.setToken(colorWarn)
+			s.backendChip.Refresh()
+		}
+	case "backend.reconnected":
+		s.updateBackendChip()
+		if s.b.busy() {
+			s.setRunState("Running…", colorWarn, false)
+		} else {
+			s.setRunState("Ready", colorOK, false)
+		}
+		s.addNotice("Reconnected to backend " + str(e["backend"]))
+		if s.schedule != nil {
+			s.schedule.refresh()
+		}
 	case "server.shutting_down":
 		s.notice(noticeWarn, "Backend shutting down ("+str(e["reason"])+")")
 	case "tie.rebuilt":

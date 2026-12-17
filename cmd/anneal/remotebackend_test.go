@@ -6,6 +6,7 @@ import (
 	"time"
 
 	coreapp "github.com/uidbz/anneal/core/app"
+	"github.com/uidbz/anneal/core/events"
 	"github.com/uidbz/anneal/core/server"
 )
 
@@ -89,5 +90,93 @@ func TestRemoteBackendRoundTrip(t *testing.T) {
 	}
 	if len(rb.sessions()) == 0 {
 		t.Fatal("sessions list never populated")
+	}
+}
+
+func TestRemoteBackendReconnects(t *testing.T) {
+	t.Setenv("ANNEAL_HOME", t.TempDir())
+	a, err := coreapp.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Cfg.Server.Listen = []string{"127.0.0.1:0"}
+	a.Cfg.Server.AuthTokenEnv = ""
+	s, err := server.New(a, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvCtx, srvCancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Run(srvCtx); close(done) }()
+	t.Cleanup(func() { srvCancel(); <-done })
+
+	var addr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && addr == "" {
+		if addrs := s.Addrs(); len(addrs) > 0 {
+			addr = addrs[0]
+		} else {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if addr == "" {
+		t.Fatal("server never bound")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	rb, err := dialRemote(ctx, "test", addr, "")
+	if err != nil {
+		t.Fatalf("dialRemote: %v", err)
+	}
+	bus := events.New()
+	got := make(chan string, 64)
+	bus.AddTap(func(v any) {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return
+		}
+		typ, _ := m["type"].(string)
+		switch typ {
+		case "backend.disconnected", "backend.reconnecting", "backend.reconnected":
+			got <- typ
+		}
+	})
+	rb.attach(bus)
+	rb.start(ctx)
+
+	old := rb.client()
+	_ = old.Close()
+
+	want := map[string]bool{
+		"backend.disconnected": false,
+		"backend.reconnecting": false,
+		"backend.reconnected":  false,
+	}
+	deadlineCh := time.After(8 * time.Second)
+	for {
+		missing := false
+		for _, seen := range want {
+			if !seen {
+				missing = true
+			}
+		}
+		if !missing {
+			break
+		}
+		select {
+		case typ := <-got:
+			if _, ok := want[typ]; ok {
+				want[typ] = true
+			}
+		case <-deadlineCh:
+			t.Fatalf("reconnect events missing: %v", want)
+		}
+	}
+	if rb.client() == old {
+		t.Fatal("client was not replaced after reconnect")
+	}
+	if _, err := rb.configDoc(); err != nil {
+		t.Fatalf("RPC after reconnect: %v", err)
 	}
 }

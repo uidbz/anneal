@@ -52,6 +52,13 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-17 — GUI: auto-reconnect to a restarted anneald
+- The remote GUI client now supervises its WebSocket: on disconnect it emits
+  backend.disconnected/reconnecting/reconnected, re-dials the same address
+  with backoff, refreshes server info/sessions/config, and replays the
+  session/pending cards from the server. The shell shows "Reconnecting…"
+  and "Reconnected" instead of requiring an app restart.
+
 ### 2026-12-17 — harness: repeated-shape and bounded-search guards
 - A failed Grep/Bash shape now warns in the result on the first failure and is
   blocked on the third call (after two failures) until path/filters or tool

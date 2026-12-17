@@ -264,7 +264,9 @@ Three tiers, simplest first:
 
    `"name": "local"` means the embedded core. The inspector shows the
    connected backend's work dir, so you always know which project you are
-   touching.
+   touching. If `anneald` restarts, the GUI reconnects with backoff, reloads
+   the session list/config, and lets the server replay the open session and
+   pending permission cards.
 
 **Project-switch recipe (containers):** keep one env directory per project
 (`~/anneal-env/<proj>/{state,work}`) and a launcher:

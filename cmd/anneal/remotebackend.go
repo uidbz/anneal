@@ -26,9 +26,11 @@ import (
 const rpcTimeout = 10 * time.Second
 
 type remoteBackend struct {
-	c    *client.Client
-	name string
-	addr string
+	cMu   sync.RWMutex
+	c     *client.Client
+	name  string
+	addr  string
+	token string
 
 	mu        sync.Mutex
 	sess      []agent.SessionInfo
@@ -51,25 +53,51 @@ func dialRemote(ctx context.Context, name, addr, token string) (*remoteBackend, 
 	if err != nil {
 		return nil, err
 	}
-	rb := &remoteBackend{c: c, name: name, addr: addr}
-	// Seed the caches the shell reads before the first event lands.
+	rb := &remoteBackend{c: c, name: name, addr: addr, token: token}
+	rb.seedCaches()
+	return rb, nil
+}
+
+func (r *remoteBackend) client() *client.Client {
+	r.cMu.RLock()
+	defer r.cMu.RUnlock()
+	return r.c
+}
+
+func (r *remoteBackend) setClient(c *client.Client) {
+	r.cMu.Lock()
+	r.c = c
+	r.cMu.Unlock()
+}
+
+// seedCaches refreshes the synchronous reads the shell does before server
+// events arrive. Called at dial time and after every reconnect.
+func (r *remoteBackend) seedCaches() {
 	var info struct {
 		Mode    string `json:"mode"`
 		Busy    bool   `json:"busy"`
 		Workdir string `json:"workdir"`
 	}
-	if err := rb.callInto("server.info", nil, &info); err == nil {
-		rb.curMode, rb.curBusy, rb.curCwd = info.Mode, info.Busy, info.Workdir
+	if err := r.callInto("server.info", nil, &info); err == nil {
+		r.mu.Lock()
+		r.curMode, r.curBusy, r.curCwd = info.Mode, info.Busy, info.Workdir
+		r.mu.Unlock()
 	}
-	rb.refreshSessions()
-	rb.refreshConfig()
-	return rb, nil
+	r.refreshMu.Lock()
+	r.lastSess = time.Time{}
+	r.refreshMu.Unlock()
+	r.refreshSessions()
+	r.refreshConfig()
 }
 
 func (r *remoteBackend) call(method string, params any) (json.RawMessage, error) {
+	c := r.client()
+	if c == nil {
+		return nil, fmt.Errorf("backend not connected")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 	defer cancel()
-	return r.c.Call(ctx, method, params)
+	return c.Call(ctx, method, params)
 }
 
 func (r *remoteBackend) callInto(method string, params any, out any) error {
@@ -87,41 +115,114 @@ func (r *remoteBackend) fire(method string, params any) {
 	go func() { _, _ = r.call(method, params) }()
 }
 
-// attach forwards server notifications into the shell bus, and piggybacks
-// cache refreshes on the events that invalidate them. When the connection
-// dies, a backend.disconnected event lets the shell tell the user.
-func (r *remoteBackend) attach(bus *events.Bus) {
-	r.bus = bus
-	go func() {
-		for ev := range r.c.Events() {
-			bus.Emit(map[string]any(ev))
-			switch ev.Type() {
-			case "session.started", "session.opened", "run.finished":
-				r.refreshSessions()
-				r.mu.Lock()
-				r.curBusy = false
-				r.mu.Unlock()
-			case "harness.overlay":
-				r.refreshOverlay()
-			case "mode.changed":
-				if m, ok := ev["mode"].(string); ok {
-					r.mu.Lock()
-					r.curMode = m
-					r.mu.Unlock()
-				}
-			case "run.started":
-				r.mu.Lock()
-				r.curBusy = true
-				r.mu.Unlock()
-			case "config.changed":
-				r.refreshConfig()
-			}
-		}
-		bus.Emit(map[string]any{"type": "backend.disconnected", "backend": r.describe()})
-	}()
+// attach wires the shell event bus. Event forwarding and reconnect start in
+// start(ctx), which the shell calls once its consumer is ready.
+func (r *remoteBackend) attach(bus *events.Bus) { r.bus = bus }
+
+func (r *remoteBackend) emit(ev map[string]any) {
+	if r.bus != nil {
+		r.bus.Emit(ev)
+	}
 }
 
-func (r *remoteBackend) start(context.Context) {} // the server owns the core
+// start runs the event pump and supervises the connection: when anneald
+// restarts, the GUI reconnects with backoff instead of staying offline until
+// it is relaunched.
+func (r *remoteBackend) start(ctx context.Context) {
+	c := r.client()
+	if c == nil {
+		return
+	}
+	go r.supervise(ctx, c)
+}
+
+func (r *remoteBackend) supervise(ctx context.Context, c *client.Client) {
+	for {
+		r.forward(ctx, c)
+		_ = c.Close()
+		if ctx.Err() != nil {
+			return
+		}
+		r.emit(map[string]any{"type": "backend.disconnected", "backend": r.describe()})
+		nc, ok := r.reconnect(ctx)
+		if !ok {
+			return
+		}
+		c = nc
+		r.seedCaches()
+		r.emit(map[string]any{"type": "backend.reconnected", "backend": r.describe()})
+	}
+}
+
+func (r *remoteBackend) forward(ctx context.Context, c *client.Client) {
+	for {
+		select {
+		case ev, ok := <-c.Events():
+			if !ok {
+				return
+			}
+			r.dispatch(ev)
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (r *remoteBackend) dispatch(ev client.Event) {
+	r.emit(map[string]any(ev))
+	switch ev.Type() {
+	case "session.started", "session.opened", "run.finished":
+		r.refreshSessions()
+		r.mu.Lock()
+		r.curBusy = false
+		r.mu.Unlock()
+	case "harness.overlay":
+		r.refreshOverlay()
+	case "mode.changed":
+		if m, ok := ev["mode"].(string); ok {
+			r.mu.Lock()
+			r.curMode = m
+			r.mu.Unlock()
+		}
+	case "run.started":
+		r.mu.Lock()
+		r.curBusy = true
+		r.mu.Unlock()
+	case "config.changed":
+		r.refreshConfig()
+	}
+}
+
+// reconnect dials the same backend until it answers or ctx is cancelled.
+func (r *remoteBackend) reconnect(ctx context.Context) (*client.Client, bool) {
+	delay := 500 * time.Millisecond
+	for attempt := 1; ; attempt++ {
+		r.emit(map[string]any{
+			"type": "backend.reconnecting", "backend": r.describe(),
+			"attempt": attempt, "delay_ms": delay.Milliseconds(),
+		})
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, false
+		case <-timer.C:
+		}
+		dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		nc, err := client.Dial(dialCtx, r.addr, r.token)
+		cancel()
+		if err == nil {
+			r.setClient(nc)
+			return nc, true
+		}
+		if delay < 5*time.Second {
+			delay *= 2
+			if delay > 5*time.Second {
+				delay = 5 * time.Second
+			}
+		}
+	}
+}
 func (r *remoteBackend) describe() string {
 	if r.name != "" {
 		return r.name
@@ -207,10 +308,14 @@ func (r *remoteBackend) removeSavedGrant(action, resource string) error {
 }
 
 func (r *remoteBackend) trackGortex() error {
+	c := r.client()
+	if c == nil {
+		return fmt.Errorf("backend not connected")
+	}
 	// Tracking can index a repository: allow more than the usual RPC bound.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	_, err := r.c.Call(ctx, "gortex.track", nil)
+	_, err := c.Call(ctx, "gortex.track", nil)
 	return err
 }
 

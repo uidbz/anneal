@@ -60,9 +60,10 @@ Code intelligence:
 
 Search bounded:
 - Start with the project directory or the exact path the user named. Never
-  run "find /", "grep -r /", "ls -R /", or whole-home/whole-source scans; in
-  Bash give find/grep a narrow path and filters, and prefer Grep/Glob with
-  path, glob, and type filters.
+  run "find /", "grep -r /", "ls -R /", or whole-home/whole-source scans.
+- Use the Grep, Glob, and ListDirectory tools for file search and listing
+  instead of Bash "ls ... | grep ...", find, rg, or "grep -r". If a shell
+  search fails, do not retry it with another pattern or path: switch tools.
 - If a search returns no matches, is incomplete, or takes more than a few
   seconds, stop widening it: ask the user for a hint (which repository or
   directory?) or report what you checked instead of scanning the filesystem.

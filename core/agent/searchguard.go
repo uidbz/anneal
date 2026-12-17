@@ -280,6 +280,58 @@ func isSearchCommand(name string) bool {
 	return false
 }
 
+// isShellSearchCommand lists the shell utilities that should be replaced by
+// Glob/Grep/ListDirectory when a call fails. du is omitted: it measures
+// sizes rather than searching for files.
+func isShellSearchCommand(name string) bool {
+	switch name {
+	case "find", "grep", "egrep", "fgrep", "rg", "fd", "tree", "ls":
+		return true
+	}
+	return false
+}
+
+func isSetupCommand(name string) bool {
+	switch name {
+	case "cd", "pushd", "popd", "export", "unset", "set":
+		return true
+	}
+	return false
+}
+
+// leadingCommand returns the fields of the first real command in a shell
+// script, skipping leading setup segments such as "cd /path".
+func leadingCommand(command string) []string {
+	for _, seg := range shellSegments(command) {
+		fields := commandFields(seg)
+		if len(fields) == 0 {
+			continue
+		}
+		if isSetupCommand(filepath.Base(fields[0])) {
+			continue
+		}
+		return fields
+	}
+	return nil
+}
+
+// isBashShellSearch reports whether a shell command is a file-listing/search
+// command (including "ls ... | grep ...", find, rg, ...). Such calls should
+// switch to Glob/Grep/ListDirectory after the first failure instead of
+// retrying shell shapes.
+func isBashShellSearch(command string) bool {
+	fields := leadingCommand(command)
+	if len(fields) == 0 {
+		return false
+	}
+	return isShellSearchCommand(filepath.Base(fields[0]))
+}
+
+func isBashShellSearchInput(raw []byte) bool {
+	m := decodeRawObject(raw)
+	return isBashShellSearch(rawString(m, "command"))
+}
+
 type bashSearch struct {
 	cmd   string
 	paths []string
@@ -361,7 +413,8 @@ func isSearchCall(tool string, raw []byte) bool {
 		return true
 	case "Bash":
 		m := decodeRawObject(raw)
-		return len(bashSearches(rawString(m, "command"))) > 0
+		cmd := rawString(m, "command")
+		return len(bashSearches(cmd)) > 0 || isBashShellSearch(cmd)
 	}
 	return false
 }
@@ -405,22 +458,20 @@ func isBroadSearch(tool string, raw []byte, cwd string) bool {
 }
 
 // bashShape normalizes a shell command to its command family so repeated
-// failures with slightly changed arguments share a counter.
+// failures with slightly changed arguments share a counter. Leading setup
+// commands such as "cd dir &&" are skipped.
 func bashShape(command string) string {
-	for _, seg := range shellSegments(command) {
-		fields := commandFields(seg)
-		if len(fields) == 0 {
-			continue
-		}
-		first := filepath.Base(fields[0])
-		if isSearchCommand(first) {
-			return "Bash|" + first
-		}
-		second := ""
-		if len(fields) > 1 {
-			second = fields[1]
-		}
-		return "Bash|" + first + " " + second
+	fields := leadingCommand(command)
+	if len(fields) == 0 {
+		return "Bash|"
 	}
-	return "Bash|"
+	first := filepath.Base(fields[0])
+	if isSearchCommand(first) {
+		return "Bash|" + first
+	}
+	second := ""
+	if len(fields) > 1 {
+		second = fields[1]
+	}
+	return "Bash|" + first + " " + second
 }

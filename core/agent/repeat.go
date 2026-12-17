@@ -41,6 +41,10 @@ func (g *repeatGuard) preCheck(tool string, input []byte) string {
 		g.mu.Lock()
 		n := g.counts[key]
 		g.mu.Unlock()
+		shellSearch := tool == "Bash" && isBashShellSearchInput(input)
+		if shellSearch && n >= 1 {
+			return fmt.Sprintf("%sthis Bash search call shape has already failed %d time(s). Do not retry Bash ls/grep/find pipelines: switch to the Grep, Glob, or ListDirectory tool with a path/filter, or ask the user for a hint.", guardBlockPrefix, n)
+		}
 		if n >= 2 {
 			return fmt.Sprintf("%sthis %s call shape has already failed %d times. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", guardBlockPrefix, tool, n)
 		}
@@ -128,9 +132,15 @@ func (g *repeatGuard) hook() dive.PostToolUseFailureHook {
 		}
 		var msg string
 		if guarded {
-			if n == 1 {
+			shellSearch := name == "Bash" && isBashShellSearchInput(hctx.Call.Input)
+			switch {
+			case shellSearch && n == 1:
+				msg = "This Bash search call failed. Do not retry it with another ls/grep/find pipeline or a slightly different pattern: switch to the Grep, Glob, or ListDirectory tool with a path and filter, or ask the user for a hint."
+			case shellSearch:
+				msg = fmt.Sprintf("This Bash search shape has failed %d times; do not retry it. Use the Grep, Glob, or ListDirectory tool instead, or ask the user for a hint.", n)
+			case n == 1:
 				msg = fmt.Sprintf("This %s call failed. Do not retry the same call shape with a slightly different pattern: narrow the path/filters, switch tools, or stop and ask the user for a hint.", name)
-			} else {
+			default:
 				msg = fmt.Sprintf("This %s call shape has failed %d times; the next call with the same shape will be blocked. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", name, n)
 			}
 		} else {

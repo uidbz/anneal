@@ -176,9 +176,13 @@ Anneal keeps its safer legacy defaults, expressed as rules:
 Beyond the configurable rules, the built-in search/retry guard treats a failed
 `Grep` or `Bash` call shape as a two-strike loop: the first failure warns in the
 tool result, the second says the next same-shape call will be blocked, and the
-third same-shape call is denied before permission/execution. Grep shape is
+third same-shape call is denied before permission/execution. **Bash search
+shapes** (`ls ... | grep ...`, `find`, `grep`, `rg`, `fd`, `tree`) are stricter:
+after one failure the next Bash search call with that shape is blocked and the
+model is told to switch to `Grep`, `Glob`, or `ListDirectory` with a path/filter
+(or ask the user for a hint) instead of retrying shell pipelines. Grep shape is
 path + glob + type filters (the pattern is ignored, so changing only the regex
-does not reset the guard); Bash shape is the command family. Filesystem-wide
+does not reset the guard); other Bash shapes are the command family. Filesystem-wide
 scans (`find /`, `grep -r /`, `/home`, `/go/src`, ...) are rejected outright,
 broad searches outside the working directory are budgeted to three per run,
 and searches over five seconds add a "narrow it or ask the user" reminder.

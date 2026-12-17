@@ -52,6 +52,14 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-18 — harness: switch off Bash search shapes after one failure
+- Failed Bash shell search shapes (`ls ... | grep ...`, `find`, `grep`, `rg`,
+  `fd`, `tree`, with leading `cd` skipped) are now one-strike: the next call
+  with that shape is blocked before execution, and both the failure hint and
+  block result name `Grep`/`Glob`/`ListDirectory` as the replacement.
+- Prompt and docs tell the model to use the dedicated search/listing tools
+  rather than retrying shell pipelines; non-search Bash keeps two-strike.
+
 ### 2026-12-17 — GUI: auto-reconnect to a restarted anneald
 - The remote GUI client now supervises its WebSocket: on disconnect it emits
   backend.disconnected/reconnecting/reconnected, re-dials the same address

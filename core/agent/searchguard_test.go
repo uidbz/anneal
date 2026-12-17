@@ -63,11 +63,71 @@ func TestBashShape(t *testing.T) {
 		"grep -rl foo /go/src/github.com/uidbz": "Bash|grep",
 		"go test ./...":                         "Bash|go test",
 		"ls ~":                                  "Bash|ls",
+		"ls /repo | grep foo":                   "Bash|ls",
+		"cd /repo && ls | grep foo":             "Bash|ls",
+		"go test ./... | grep FAIL":             "Bash|go test",
 	}
 	for cmd, want := range cases {
 		if got := bashShape(cmd); got != want {
 			t.Errorf("bashShape(%q) = %q, want %q", cmd, got, want)
 		}
+	}
+}
+
+func TestBashShellSearchOneStrike(t *testing.T) {
+	for _, cmd := range []string{
+		"ls /repo | grep foo",
+		"cd /repo && ls -la | grep foo",
+		"find /repo -name '*.go'",
+		"grep -rn foo /repo",
+		"rg foo /repo",
+	} {
+		if !isBashShellSearch(cmd) {
+			t.Errorf("isBashShellSearch(%q) = false", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"go test ./... | grep FAIL",
+		"go test ./...",
+		"git status",
+		"curl -s http://storage:1163/api/services",
+	} {
+		if isBashShellSearch(cmd) {
+			t.Errorf("isBashShellSearch(%q) = true", cmd)
+		}
+	}
+
+	g := newRepeatGuard()
+	g.cwd = "/var/lib/anneal/work"
+	hook := g.hook()
+	first := &dive.HookContext{
+		Call:   &llm.ToolUseContent{ID: "b1", Name: "Bash", Input: json.RawMessage(`{"command":"ls /repo | grep foo"}`)},
+		Result: &dive.ToolCallResult{Result: dive.NewToolResultError("exit status 1")},
+	}
+	if err := hook(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolResultText(first.Result.Result); !strings.Contains(got, "Grep, Glob, or ListDirectory") {
+		t.Fatalf("first Bash search failure tool hint missing: %q", got)
+	}
+	// The next same-shape Bash search is blocked immediately (one strike),
+	// even with a different pattern/path.
+	retry := json.RawMessage(`{"command":"ls /other | grep bar"}`)
+	if msg := g.preCheck("Bash", retry); !strings.HasPrefix(msg, guardBlockPrefix) || !strings.Contains(msg, "Grep, Glob, or ListDirectory") {
+		t.Fatalf("Bash search retry not blocked with tool hint: %q", msg)
+	}
+	// Non-search Bash keeps the two-strike behavior.
+	for i := 0; i < 2; i++ {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: "t", Name: "Bash", Input: json.RawMessage(`{"command":"go test ./..."}`)},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultError("exit status 1")},
+		}
+		if err := hook(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if msg := g.preCheck("Bash", []byte(`{"command":"go test ./pkg"}`)); !strings.HasPrefix(msg, guardBlockPrefix) {
+		t.Fatalf("non-search Bash shape not blocked after two failures: %q", msg)
 	}
 }
 

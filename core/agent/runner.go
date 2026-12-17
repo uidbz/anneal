@@ -527,6 +527,10 @@ func (r *Runner) run(ctx context.Context, id int, input, inputID, ref string, co
 		sess.SetTitle(clip(input, 60))
 	}
 
+	guard := newRepeatGuard()
+	guard.cwd = cwd
+	preTool := r.guardedPreTool(guard)
+
 	// TextEditor is intentionally absent: it duplicates Read/Write/Edit, and
 	// its schema made every prompt longer and tool choice harder for small
 	// models. Read-only tools can run in parallel; anything that changes
@@ -578,9 +582,9 @@ func (r *Runner) run(ctx context.Context, id int, input, inputID, ref string, co
 	// The prompt states the directory the run actually operates in: the
 	// per-send work dir when set (and applied), else the startup cwd.
 	prompt := SystemPrompt(cwd, r.Mode(), layers)
-	guard := newRepeatGuard()
 	hooks := dive.Hooks{
-		PreToolUse:         []dive.PreToolUseHook{r.permissionHook},
+		PreToolUse:         []dive.PreToolUseHook{preTool},
+		PostToolUse:        []dive.PostToolUseHook{guard.postHook()},
 		PostToolUseFailure: []dive.PostToolUseFailureHook{guard.hook()},
 	}
 	hooks.PreGeneration = []dive.PreGenerationHook{r.memoryReminderHook()}

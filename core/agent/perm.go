@@ -31,6 +31,12 @@ func (r *Runner) permissionHook(ctx context.Context, hctx *dive.HookContext) err
 	if hctx == nil || hctx.Tool == nil {
 		return nil
 	}
+	// Reject filesystem-wide scans before asking for permission or executing.
+	if hctx.Call != nil {
+		if msg := unboundedSearchMessage(hctx.Call.Name, hctx.Call.Input); msg != "" {
+			return fmt.Errorf("%s", msg)
+		}
+	}
 	for _, req := range r.permissionRequests(hctx) {
 		res := r.perm.Evaluate(req)
 		switch res.Effect {

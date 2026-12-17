@@ -58,6 +58,18 @@ Code intelligence:
   path=/repo= for a tracked repository (list them with gortex repos) or
   switch to Grep/Glob.
 
+Search bounded:
+- Start with the project directory or the exact path the user named. Never
+  run "find /", "grep -r /", "ls -R /", or whole-home/whole-source scans; in
+  Bash give find/grep a narrow path and filters, and prefer Grep/Glob with
+  path, glob, and type filters.
+- If a search returns no matches, is incomplete, or takes more than a few
+  seconds, stop widening it: ask the user for a hint (which repository or
+  directory?) or report what you checked instead of scanning the filesystem.
+- If a tool result says a call shape already failed, change the path/filters
+  or tool immediately; do not retry the same shape with only a different
+  pattern. Ask the user for a hint when you still do not know where to look.
+
 Learning loop:
 - When the user corrects you, states a preference, or you discover a durable
   fact about this machine/project, save it with the memory tool: target 'user'

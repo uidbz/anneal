@@ -173,6 +173,16 @@ Anneal keeps its safer legacy defaults, expressed as rules:
   `config.json`; add a later `read` rule to override it)
 - `external_directory` and `doom_loop` ask
 
+Beyond the configurable rules, the built-in search/retry guard treats a failed
+`Grep` or `Bash` call shape as a two-strike loop: the first failure warns in the
+tool result, the second says the next same-shape call will be blocked, and the
+third same-shape call is denied before permission/execution. Grep shape is
+path + glob + type filters (the pattern is ignored, so changing only the regex
+does not reset the guard); Bash shape is the command family. Filesystem-wide
+scans (`find /`, `grep -r /`, `/home`, `/go/src`, ...) are rejected outright,
+broad searches outside the working directory are budgeted to three per run,
+and searches over five seconds add a "narrow it or ask the user" reminder.
+
 To get OpenCode's permissive out-of-the-box behavior, add `"*": "allow"` at the
 **end** of the rules. A configured `deny` cannot be overridden by a saved
 `always` grant or `bypassPermissions`; a later config rule can still supersede

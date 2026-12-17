@@ -1,0 +1,196 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/deepnoodle-ai/dive"
+	"github.com/deepnoodle-ai/dive/llm"
+)
+
+func TestSearchGuardUnbounded(t *testing.T) {
+	for _, p := range []string{"/", "/home", "/go/src", "/usr", "/var", "~", "$HOME"} {
+		if !unboundedPath(p) {
+			t.Errorf("unboundedPath(%q) = false", p)
+		}
+	}
+	for _, p := range []string{"", ".", "./src", "/tmp/opencode", "/go/src/github.com/uidbz", "/go/src/github.com/uidbz/tie"} {
+		if unboundedPath(p) {
+			t.Errorf("unboundedPath(%q) = true", p)
+		}
+	}
+	for _, cmd := range []string{
+		"find / -xdev -type d -name 'gentoo-setup'",
+		"find / -maxdepth 4 -iname '*gentoo*'",
+		"grep -rl foo /go/src",
+		"grep -r -e /foo /go/src",
+		"rg foo /",
+		"ls -R /",
+		"cd /tmp && find / -name x",
+	} {
+		if !unboundedBashSearch(cmd) {
+			t.Errorf("unboundedBashSearch(%q) = false", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"find /go/src/github.com/uidbz/tie -name '*.go'",
+		"grep -rl foo /go/src/github.com/uidbz/tie",
+		"grep -r '/service/' .",
+		"grep -r '/service/' /go/src/github.com/uidbz/tie",
+		"grep -n foo main.go",
+		"go test ./...",
+		"curl -s http://storage:1163/api/services",
+		"ls ~",
+	} {
+		if unboundedBashSearch(cmd) {
+			t.Errorf("unboundedBashSearch(%q) = true", cmd)
+		}
+	}
+	if got := unboundedSearchMessage("Bash", []byte(`{"command":"find / -name x"}`)); !strings.HasPrefix(got, guardBlockPrefix) {
+		t.Fatalf("Bash search message = %q", got)
+	}
+	if got := unboundedSearchMessage("Grep", []byte(`{"path":"/go/src/github.com/uidbz"}`)); got != "" {
+		t.Fatalf("targeted parent path was rejected: %q", got)
+	}
+}
+
+func TestBashShape(t *testing.T) {
+	cases := map[string]string{
+		"find / -xdev -name x":                  "Bash|find",
+		"grep -rl foo /go/src/github.com/uidbz": "Bash|grep",
+		"go test ./...":                         "Bash|go test",
+		"ls ~":                                  "Bash|ls",
+	}
+	for cmd, want := range cases {
+		if got := bashShape(cmd); got != want {
+			t.Errorf("bashShape(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+func TestRepeatGuardSameSearchShape(t *testing.T) {
+	g := newRepeatGuard()
+	g.cwd = "/var/lib/anneal/work"
+	hook := g.hook()
+	call := func(pattern, id string) *dive.HookContext {
+		return &dive.HookContext{
+			Call: &llm.ToolUseContent{
+				ID:    id,
+				Name:  "Grep",
+				Input: json.RawMessage(`{"path":"/go/src/github.com/uidbz","pattern":"` + pattern + `"}`),
+			},
+			Result: &dive.ToolCallResult{
+				Result: dive.NewToolResultError("Search incomplete: permission denied"),
+			},
+		}
+	}
+	h1 := call("gentoo-setup", "1")
+	if err := hook(context.Background(), h1); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolResultText(h1.Result.Result); !strings.Contains(got, "Do not retry the same call shape") {
+		t.Fatalf("first failure hint missing: %q", got)
+	}
+	// After one failure the same shape is still allowed.
+	if msg := g.preCheck("Grep", h1.Call.Input); msg != "" {
+		t.Fatalf("preCheck blocked after one failure: %q", msg)
+	}
+	h2 := call("gentoo", "2") // different pattern, same path shape
+	if err := hook(context.Background(), h2); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolResultText(h2.Result.Result); !strings.Contains(got, "next call with the same shape will be blocked") {
+		t.Fatalf("second failure hint missing: %q", got)
+	}
+	if msg := g.preCheck("Grep", h1.Call.Input); !strings.HasPrefix(msg, guardBlockPrefix) {
+		t.Fatalf("same shape not blocked after two failures: %q", msg)
+	}
+	// Narrowing the path changes the shape and is allowed.
+	if msg := g.preCheck("Grep", []byte(`{"path":"/go/src/github.com/uidbz/tie","pattern":"gentoo"}`)); msg != "" {
+		t.Fatalf("targeted path blocked: %q", msg)
+	}
+	// A blocked synthetic result must not increment the counter.
+	h3 := call("other", "3")
+	h3.Result = &dive.ToolCallResult{Result: dive.NewToolResultError(guardBlockPrefix + "test")}
+	if err := hook(context.Background(), h3); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBroadSearchBudget(t *testing.T) {
+	g := newRepeatGuard()
+	g.cwd = "/var/lib/anneal/work"
+	broad := []byte(`{"path":"/go/src/github.com/uidbz","pattern":"x"}`)
+	for i := 0; i < broadSearchBudget; i++ {
+		if msg := g.preCheck("Grep", broad); msg != "" {
+			t.Fatalf("broad search %d blocked early: %q", i+1, msg)
+		}
+	}
+	if msg := g.preCheck("Grep", broad); !strings.HasPrefix(msg, guardBlockPrefix) || !strings.Contains(msg, "broad filesystem searches") {
+		t.Fatalf("broad budget did not block: %q", msg)
+	}
+	if msg := g.preCheck("Grep", []byte(`{"path":"/go/src/github.com/uidbz/tie","pattern":"x"}`)); msg != "" {
+		t.Fatalf("targeted search counted as broad: %q", msg)
+	}
+}
+
+func TestLongSearchHint(t *testing.T) {
+	g := newRepeatGuard()
+	hctx := &dive.HookContext{
+		Call: &llm.ToolUseContent{
+			ID:    "c1",
+			Name:  "Grep",
+			Input: json.RawMessage(`{"path":"/go/src/github.com/uidbz/tie","pattern":"x"}`),
+		},
+		Result: &dive.ToolCallResult{Result: dive.NewToolResultText("matches")},
+		Values: map[string]any{
+			guardStartKey: map[string]time.Time{"c1": time.Now().Add(-6 * time.Second)},
+		},
+	}
+	if err := g.postHook()(context.Background(), hctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolResultText(hctx.Result.Result); !strings.Contains(got, "search took") {
+		t.Fatalf("long search hint missing: %q", got)
+	}
+}
+
+func TestGuardedPreToolBlocksBeforePermission(t *testing.T) {
+	g := newRepeatGuard()
+	g.cwd = "/var/lib/anneal/work"
+	raw := json.RawMessage(`{"path":"/go/src/github.com/uidbz","pattern":"x"}`)
+	hook := g.hook()
+	for i := 0; i < 2; i++ {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: "same", Name: "Grep", Input: raw},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultError("Search incomplete")},
+		}
+		if err := hook(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{}
+	pre := r.guardedPreTool(g)
+	err := pre(context.Background(), &dive.HookContext{
+		Tool: &captureTool{},
+		Call: &llm.ToolUseContent{Name: "Grep", Input: raw},
+	})
+	if err == nil || !strings.HasPrefix(err.Error(), guardBlockPrefix) {
+		t.Fatalf("repeat block error = %v", err)
+	}
+}
+
+func TestPermissionHookBlocksUnboundedSearch(t *testing.T) {
+	r := &Runner{}
+	hctx := &dive.HookContext{
+		Tool: &captureTool{},
+		Call: &llm.ToolUseContent{Name: "Bash", Input: json.RawMessage(`{"command":"find / -name x"}`)},
+	}
+	err := r.permissionHook(context.Background(), hctx)
+	if err == nil || !strings.HasPrefix(err.Error(), guardBlockPrefix) {
+		t.Fatalf("unbounded Bash error = %v", err)
+	}
+}

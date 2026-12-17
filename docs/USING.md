@@ -156,6 +156,26 @@ repeated identical failure adds "do not retry this call unchanged" to the
 result. The upstream request for a structured error is
 [zzet/gortex#1237](https://github.com/zzet/gortex/issues/1237).
 
+### Search and retry guards
+
+Two guards run in the harness in addition to the permission rules:
+
+- **Repeated failing shape.** A failed `Grep` or `Bash` call gets a warning in
+  the tool result. After two failures with the same shape (for Grep: same
+  path/glob/type filters, even with a different pattern; for Bash: the same
+  command family), the next call with that shape is blocked before execution.
+  The model must change the path/filters or tool, or ask the user for a hint.
+- **Bounded searches.** Filesystem-wide scans such as `find /`, `grep -r /`,
+  `Grep`/`Glob`/`ListDirectory` on `/` or high-level trees (`/home`, `/go/src`,
+  ...) are rejected before permission or execution. Broad searches outside the
+  working directory are budgeted to three per run; after that the model is
+  told to ask the user for a scope hint. A search taking more than five seconds
+  adds a reminder to narrow the next one or ask.
+
+The system prompt also tells the model to start from the project or a named
+path, never scan `/` or whole home/source trees, and ask for a hint after a
+search misses, returns incomplete, or runs slowly.
+
 ### Stopping and continuing
 
 - **Stop is graceful** (Ctrl+D or the Stop button): the tool that is running

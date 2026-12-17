@@ -82,12 +82,19 @@ func (r *Runner) agentTool(provider llm.LLM, tools []dive.Tool) dive.Tool {
 		Subagents:   types,
 		ParentTools: tools,
 		AgentFactory: func(ctx context.Context, name string, def *subagent.Definition, parentTools []dive.Tool) (*dive.Agent, error) {
+			g := newRepeatGuard()
+			g.cwd = r.cwd
+			pre := r.guardedPreTool(g)
 			return dive.NewAgent(dive.AgentOptions{
-				Name:               name,
-				SystemPrompt:       def.Prompt,
-				Model:              provider,
-				Tools:              subagent.FilterTools(def, parentTools),
-				Hooks:              dive.Hooks{PreToolUse: []dive.PreToolUseHook{r.permissionHook}},
+				Name:         name,
+				SystemPrompt: def.Prompt,
+				Model:        provider,
+				Tools:        subagent.FilterTools(def, parentTools),
+				Hooks: dive.Hooks{
+					PreToolUse:         []dive.PreToolUseHook{pre},
+					PostToolUse:        []dive.PostToolUseHook{g.postHook()},
+					PostToolUseFailure: []dive.PostToolUseFailureHook{g.hook()},
+				},
 				ToolIterationLimit: 40,
 			})
 		},

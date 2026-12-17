@@ -52,6 +52,16 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-17 — harness: repeated-shape and bounded-search guards
+- A failed Grep/Bash shape now warns in the result on the first failure and is
+  blocked on the third call (after two failures) until path/filters or tool
+  change. Grep shape ignores the pattern; Bash uses the command family.
+- Filesystem-wide scans (`find /`, `grep -r /`, Grep/Glob/ListDirectory on `/`
+  or high-level trees) are rejected before permission; broad outside-cwd
+  searches are budgeted to three per run with a prompt to ask the user for a
+  hint; searches over five seconds add a narrowing reminder.
+- System prompt and subagent hooks carry the same bounded-search rules.
+
 ### 2026-12-05 — gentoo: use the clone as the overlay lower
 - Pass `--overlay-src <lower>` before `--overlay`; bubblewrap 0.13 rejects a
   bare `--overlay`, so `pretend`/`build` never reached emerge.

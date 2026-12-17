@@ -3,44 +3,211 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/deepnoodle-ai/dive"
 )
 
+const longSearchThreshold = 5 * time.Second
+
 // repeatGuard catches the issue #13 pattern: the model retries the same
-// failing call (sometimes with a slightly different input) instead of
-// changing approach. The second identical failure adds an instruction to the
-// tool result; dive shows it to the model as extra context.
+// failing call (sometimes with a slightly different pattern or command)
+// instead of changing approach. For Grep/Bash failures it counts by call
+// shape: the first failure adds a warning to the result, and after two
+// failures another call with the same shape is blocked before execution.
+// It also budgets broad filesystem searches and rejects unbounded ones.
 type repeatGuard struct {
 	mu     sync.Mutex
 	counts map[string]int
+	broad  int
+	cwd    string
 }
 
 func newRepeatGuard() *repeatGuard {
 	return &repeatGuard{counts: map[string]int{}}
 }
 
-func (g *repeatGuard) hook() dive.PostToolUseFailureHook {
-	return func(_ context.Context, hctx *dive.HookContext) error {
-		if hctx.Call == nil {
-			return nil
-		}
-		key := hctx.Call.Name + "\x00" + errorClass(hctx.Result)
+// preCheck runs before permission checks and execution. It returns a message
+// when the call should be denied without prompting the user.
+func (g *repeatGuard) preCheck(tool string, input []byte) string {
+	if msg := unboundedSearchMessage(tool, input); msg != "" {
+		return msg
+	}
+	if isRepeatGuardedTool(tool) {
+		key := guardShape(tool, input)
 		g.mu.Lock()
-		g.counts[key]++
 		n := g.counts[key]
 		g.mu.Unlock()
 		if n >= 2 {
-			hctx.AdditionalContext = fmt.Sprintf(
-				"This %s call failed the same way %d times. Do not retry the same call shape: "+
-					"change the arguments, pass the required context, or switch tools "+
-					"(Read/Grep/Glob).", hctx.Call.Name, n)
+			return fmt.Sprintf("%sthis %s call shape has already failed %d times. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", guardBlockPrefix, tool, n)
 		}
+	}
+	if isBroadSearch(tool, input, g.cwd) {
+		g.mu.Lock()
+		g.broad++
+		n := g.broad
+		g.mu.Unlock()
+		if n > broadSearchBudget {
+			return fmt.Sprintf("%s%d broad filesystem searches already ran in this turn. Stop widening the search: ask the user for a hint (which repository or directory?) or use a targeted path/filter.", guardBlockPrefix, n-1)
+		}
+	}
+	return ""
+}
+
+func isRepeatGuardedTool(tool string) bool {
+	return tool == "Grep" || tool == "Bash"
+}
+
+// guardedPreTool is the main and subagent PreToolUse hook: repeat/search
+// guards run before the permission check so a blocked call never prompts the
+// user, and timing starts only after permission is granted.
+func (r *Runner) guardedPreTool(guard *repeatGuard) dive.PreToolUseHook {
+	return func(ctx context.Context, hctx *dive.HookContext) error {
+		if hctx != nil && hctx.Call != nil {
+			if msg := guard.preCheck(hctx.Call.Name, hctx.Call.Input); msg != "" {
+				return fmt.Errorf("%s", msg)
+			}
+		}
+		if err := r.permissionHook(ctx, hctx); err != nil {
+			return err
+		}
+		guard.markStart(hctx)
 		return nil
 	}
 }
+
+// guardShape returns the grouping key for a guarded call. Grep ignores the
+// pattern and output mode so changing only the regex on the same path still
+// counts as the same failing shape; narrowing path/glob/type changes it.
+func guardShape(tool string, input []byte) string {
+	m := decodeRawObject(input)
+	switch tool {
+	case "Grep":
+		p := rawString(m, "path")
+		if p != "" {
+			p = filepath.Clean(p)
+		}
+		return fmt.Sprintf("Grep|path=%s|glob=%s|type=%s|i=%t|ml=%t",
+			p, rawString(m, "glob"), rawString(m, "type"), rawBool(m, "-i"), rawBool(m, "multiline"))
+	case "Bash":
+		return bashShape(rawString(m, "command"))
+	}
+	return tool
+}
+
+// hook runs after a tool failure. It records the failure and appends the
+// warning directly to the tool result (as well as AdditionalContext when no
+// tool result object exists) so the model sees it in the failing result.
+func (g *repeatGuard) hook() dive.PostToolUseFailureHook {
+	return func(_ context.Context, hctx *dive.HookContext) error {
+		if hctx == nil || hctx.Call == nil {
+			return nil
+		}
+		if isGuardBlockedResult(hctx.Result) {
+			return nil
+		}
+		_ = g.takeStart(hctx)
+		name := hctx.Call.Name
+		guarded := isRepeatGuardedTool(name)
+		key := guardShape(name, hctx.Call.Input)
+		if !guarded {
+			key += "\x00" + errorClass(hctx.Result)
+		}
+		g.mu.Lock()
+		if g.counts == nil {
+			g.counts = map[string]int{}
+		}
+		g.counts[key]++
+		n := g.counts[key]
+		g.mu.Unlock()
+		if !guarded && n < 2 {
+			return nil
+		}
+		var msg string
+		if guarded {
+			if n == 1 {
+				msg = fmt.Sprintf("This %s call failed. Do not retry the same call shape with a slightly different pattern: narrow the path/filters, switch tools, or stop and ask the user for a hint.", name)
+			} else {
+				msg = fmt.Sprintf("This %s call shape has failed %d times; the next call with the same shape will be blocked. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", name, n)
+			}
+		} else {
+			msg = fmt.Sprintf("This %s call failed the same way %d times. Do not retry the same call shape: change the arguments, pass the required context, or switch tools (Read/Grep/Glob).", name, n)
+		}
+		appendGuardContext(hctx, msg)
+		return nil
+	}
+}
+
+// postHook adds a warning after a search that took several seconds, even if
+// it succeeded, so the model narrows the next search or asks the user.
+func (g *repeatGuard) postHook() dive.PostToolUseHook {
+	return func(_ context.Context, hctx *dive.HookContext) error {
+		if hctx == nil || hctx.Call == nil {
+			return nil
+		}
+		started := g.takeStart(hctx)
+		if started.IsZero() {
+			return nil
+		}
+		d := time.Since(started)
+		if d < longSearchThreshold || !isSearchCall(hctx.Call.Name, hctx.Call.Input) {
+			return nil
+		}
+		msg := fmt.Sprintf("This %s search took %s. Do not widen it: narrow the path/filters or ask the user for a hint.", hctx.Call.Name, d.Round(time.Second))
+		appendGuardContext(hctx, msg)
+		return nil
+	}
+}
+
+func appendGuardContext(hctx *dive.HookContext, msg string) {
+	if hctx.Result != nil && hctx.Result.Result != nil {
+		hctx.Result.Result.Content = append(hctx.Result.Result.Content, &dive.ToolResultContent{
+			Type: dive.ToolResultContentTypeText, Text: "\n\n" + msg,
+		})
+		return
+	}
+	hctx.AdditionalContext = msg
+}
+
+func isGuardBlockedResult(res *dive.ToolCallResult) bool {
+	if res == nil || res.Result == nil {
+		return false
+	}
+	text := strings.TrimSpace(toolResultText(res.Result))
+	return strings.HasPrefix(text, guardBlockPrefix)
+}
+
+// markStart records when a tool call was actually allowed to start (after
+// permission wait) so postHook can measure search duration.
+func (g *repeatGuard) markStart(hctx *dive.HookContext) {
+	if hctx == nil || hctx.Call == nil || hctx.Values == nil {
+		return
+	}
+	m, _ := hctx.Values[guardStartKey].(map[string]time.Time)
+	if m == nil {
+		m = map[string]time.Time{}
+		hctx.Values[guardStartKey] = m
+	}
+	m[hctx.Call.ID] = time.Now()
+}
+
+func (g *repeatGuard) takeStart(hctx *dive.HookContext) time.Time {
+	if hctx == nil || hctx.Call == nil || hctx.Values == nil {
+		return time.Time{}
+	}
+	m, _ := hctx.Values[guardStartKey].(map[string]time.Time)
+	if m == nil {
+		return time.Time{}
+	}
+	t := m[hctx.Call.ID]
+	delete(m, hctx.Call.ID)
+	return t
+}
+
+const guardStartKey = "anneal.repeat.start"
 
 // errorClass is a stable fingerprint of a tool failure (first line, clipped).
 func errorClass(res *dive.ToolCallResult) string {

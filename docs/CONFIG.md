@@ -182,7 +182,10 @@ after one failure the next Bash search call with that shape is blocked and the
 model is told to switch to `Grep`, `Glob`, or `ListDirectory` with a path/filter
 (or ask the user for a hint) instead of retrying shell pipelines. Grep shape is
 path + glob + type filters (the pattern is ignored, so changing only the regex
-does not reset the guard); other Bash shapes are the command family. Filesystem-wide
+does not reset the guard); other Bash shapes are the command family. A call
+shape that was already blocked may be attempted again at most twice; a third
+blocked attempt aborts the run with a clear error instead of letting the model
+loop. Filesystem-wide
 scans (`find /`, `grep -r /`, `/home`, `/go/src`, ...) are rejected outright,
 broad searches outside the working directory are budgeted to three per run,
 and searches over five seconds add a "narrow it or ask the user" reminder.

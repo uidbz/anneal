@@ -67,9 +67,12 @@ Search bounded:
 - If a search returns no matches, is incomplete, or takes more than a few
   seconds, stop widening it: ask the user for a hint (which repository or
   directory?) or report what you checked instead of scanning the filesystem.
-- If a tool result says a call shape already failed, change the path/filters
-  or tool immediately; do not retry the same shape with only a different
-  pattern. Ask the user for a hint when you still do not know where to look.
+- If a tool result says a call shape already failed or is blocked, change the
+  path/filters or tool immediately; do not retry the same shape with only a
+  different pattern. If a call is blocked, never resend the same call or shape:
+  switch tools, or stop and report what you found and what is blocked.
+  Repeating a blocked shape ends the run. Ask the user for a hint when you still
+  do not know where to look.
 
 Learning loop:
 - When the user corrects you, states a preference, or you discover a durable

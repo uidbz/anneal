@@ -167,7 +167,9 @@ Two guards run in the harness in addition to the permission rules:
   **Bash search shapes** (`ls … | grep …`, `find`, `grep`, `rg`, `fd`, `tree`)
   are one-strike: after the first failure, the next same-shape shell search is
   blocked and the model is told to switch to `Grep`, `Glob`, or `ListDirectory`
-  with a path/filter, or ask the user for a hint.
+  with a path/filter, or ask the user for a hint. If the model keeps sending an
+  already-blocked call shape (two more blocked attempts), the harness aborts
+  the run with an error instead of looping.
 - **Bounded searches.** Filesystem-wide scans such as `find /`, `grep -r /`,
   `Grep`/`Glob`/`ListDirectory` on `/` or high-level trees (`/home`, `/go/src`,
   ...) are rejected before permission or execution. Broad searches outside the

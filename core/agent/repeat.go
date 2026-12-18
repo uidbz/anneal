@@ -11,7 +11,15 @@ import (
 	"github.com/deepnoodle-ai/dive"
 )
 
-const longSearchThreshold = 5 * time.Second
+const (
+	longSearchThreshold = 5 * time.Second
+
+	// maxBlockedShapeRetries is how many times a call shape may be blocked
+	// again before the guard aborts the run. Models that ignore the block
+	// message used to loop 10-20+ times on the same blocked Bash call; two
+	// more chances to adapt are enough.
+	maxBlockedShapeRetries = 2
+)
 
 // repeatGuard catches the issue #13 pattern: the model retries the same
 // failing call (sometimes with a slightly different pattern or command)
@@ -22,19 +30,51 @@ const longSearchThreshold = 5 * time.Second
 type repeatGuard struct {
 	mu     sync.Mutex
 	counts map[string]int
+	blocks map[string]int
 	broad  int
 	cwd    string
 }
 
 func newRepeatGuard() *repeatGuard {
-	return &repeatGuard{counts: map[string]int{}}
+	return &repeatGuard{counts: map[string]int{}, blocks: map[string]int{}}
+}
+
+type guardDecision struct {
+	message  string
+	blockKey string
 }
 
 // preCheck runs before permission checks and execution. It returns a message
 // when the call should be denied without prompting the user.
 func (g *repeatGuard) preCheck(tool string, input []byte) string {
+	msg, _ := g.check(tool, input)
+	return msg
+}
+
+// check is preCheck plus escalation: when the model keeps sending a call
+// shape that is already blocked, abort=true tells the hook to stop the run
+// with HookAbortError instead of returning another denial to loop on.
+func (g *repeatGuard) check(tool string, input []byte) (msg string, abort bool) {
+	d := g.decide(tool, input)
+	if d.message == "" {
+		return "", false
+	}
+	g.mu.Lock()
+	if g.blocks == nil {
+		g.blocks = map[string]int{}
+	}
+	g.blocks[d.blockKey]++
+	n := g.blocks[d.blockKey]
+	g.mu.Unlock()
+	if n > maxBlockedShapeRetries {
+		return fmt.Sprintf("%sthis %s call shape was already blocked and has now been repeated %d times; stopping the run instead of looping. Switch tools or report what you have to the user.", guardBlockPrefix, tool, n), true
+	}
+	return d.message, false
+}
+
+func (g *repeatGuard) decide(tool string, input []byte) guardDecision {
 	if msg := unboundedSearchMessage(tool, input); msg != "" {
-		return msg
+		return guardDecision{message: msg, blockKey: "unbounded|" + guardShape(tool, input)}
 	}
 	if isRepeatGuardedTool(tool) {
 		key := guardShape(tool, input)
@@ -43,10 +83,16 @@ func (g *repeatGuard) preCheck(tool string, input []byte) string {
 		g.mu.Unlock()
 		shellSearch := tool == "Bash" && isBashShellSearchInput(input)
 		if shellSearch && n >= 1 {
-			return fmt.Sprintf("%sthis Bash search call shape has already failed %d time(s). Do not retry Bash ls/grep/find pipelines: switch to the Grep, Glob, or ListDirectory tool with a path/filter, or ask the user for a hint.", guardBlockPrefix, n)
+			return guardDecision{
+				message:  fmt.Sprintf("%sthis Bash search call shape has already failed %d time(s). Do not retry Bash ls/grep/find pipelines: switch to the Grep, Glob, or ListDirectory tool with a path/filter, or ask the user for a hint.", guardBlockPrefix, n),
+				blockKey: key,
+			}
 		}
 		if n >= 2 {
-			return fmt.Sprintf("%sthis %s call shape has already failed %d times. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", guardBlockPrefix, tool, n)
+			return guardDecision{
+				message:  fmt.Sprintf("%sthis %s call shape has already failed %d times. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", guardBlockPrefix, tool, n),
+				blockKey: key,
+			}
 		}
 	}
 	if isBroadSearch(tool, input, g.cwd) {
@@ -55,10 +101,13 @@ func (g *repeatGuard) preCheck(tool string, input []byte) string {
 		n := g.broad
 		g.mu.Unlock()
 		if n > broadSearchBudget {
-			return fmt.Sprintf("%s%d broad filesystem searches already ran in this turn. Stop widening the search: ask the user for a hint (which repository or directory?) or use a targeted path/filter.", guardBlockPrefix, n-1)
+			return guardDecision{
+				message:  fmt.Sprintf("%s%d broad filesystem searches already ran in this turn. Stop widening the search: ask the user for a hint (which repository or directory?) or use a targeted path/filter.", guardBlockPrefix, n-1),
+				blockKey: "broad",
+			}
 		}
 	}
-	return ""
+	return guardDecision{}
 }
 
 func isRepeatGuardedTool(tool string) bool {
@@ -71,7 +120,10 @@ func isRepeatGuardedTool(tool string) bool {
 func (r *Runner) guardedPreTool(guard *repeatGuard) dive.PreToolUseHook {
 	return func(ctx context.Context, hctx *dive.HookContext) error {
 		if hctx != nil && hctx.Call != nil {
-			if msg := guard.preCheck(hctx.Call.Name, hctx.Call.Input); msg != "" {
+			if msg, abort := guard.check(hctx.Call.Name, hctx.Call.Input); msg != "" {
+				if abort {
+					return dive.AbortGeneration(msg)
+				}
 				return fmt.Errorf("%s", msg)
 			}
 		}

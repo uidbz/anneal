@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,48 @@ func TestGuardedPreToolBlocksBeforePermission(t *testing.T) {
 	})
 	if err == nil || !strings.HasPrefix(err.Error(), guardBlockPrefix) {
 		t.Fatalf("repeat block error = %v", err)
+	}
+}
+
+func TestBlockedShapeEscalatesToAbort(t *testing.T) {
+	g := newRepeatGuard()
+	g.cwd = "/var/lib/anneal/work"
+	hook := g.hook()
+	raw := json.RawMessage(`{"command":"go test ./..."}`)
+	for i := 0; i < 2; i++ {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: "f", Name: "Bash", Input: raw},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultError("exit status 1")},
+		}
+		if err := hook(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{}
+	pre := r.guardedPreTool(g)
+	call := func() error {
+		return pre(context.Background(), &dive.HookContext{
+			Tool: &captureTool{},
+			Call: &llm.ToolUseContent{Name: "Bash", Input: raw},
+		})
+	}
+	for attempt := 1; attempt <= maxBlockedShapeRetries; attempt++ {
+		err := call()
+		if err == nil || !strings.HasPrefix(err.Error(), guardBlockPrefix) {
+			t.Fatalf("blocked attempt %d: %v", attempt, err)
+		}
+		var abort *dive.HookAbortError
+		if errors.As(err, &abort) {
+			t.Fatalf("aborted too early on blocked attempt %d", attempt)
+		}
+	}
+	err := call()
+	var abort *dive.HookAbortError
+	if !errors.As(err, &abort) {
+		t.Fatalf("repeated blocked shape did not abort: %v", err)
+	}
+	if !strings.Contains(abort.Reason, "stopping the run") {
+		t.Fatalf("abort reason = %q", abort.Reason)
 	}
 }
 

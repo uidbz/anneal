@@ -52,6 +52,15 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-18 — harness: abort repeated blocked call shapes
+- Blocked calls are counted per shape. After two further blocked attempts a
+  third blocked attempt aborts the run with `HookAbortError` ("stopping the
+  run instead of looping") instead of feeding another denial to the model;
+  the prompt tells the model to resend no blocked call/shape and to switch
+  tools or report.
+- Applies to repeat-shape, shell-search, unbounded-search, and broad-search
+  blocks in main and subagent hooks.
+
 ### 2026-12-18 — harness: switch off Bash search shapes after one failure
 - Failed Bash shell search shapes (`ls ... | grep ...`, `find`, `grep`, `rg`,
   `fd`, `tree`, with leading `cd` skipped) are now one-strike: the next call

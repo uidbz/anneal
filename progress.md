@@ -52,6 +52,16 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-18 — harness: refine Bash search detection and shape keys
+- Shell-search detection now parses compound/pipeline stages: only real
+  search commands (`find`, `grep`, `rg`, `fd`, `tree`, recursive `ls`) and
+  filter pipelines (`ls ... | grep/rg/...`) are one-strike search shapes.
+- Plain `ls` and compound `ls | sort; diff` scripts are not shell searches;
+  plain `ls` uses a per-invocation shape so a `diff` exit 1 on one path no
+  longer blocks unrelated listings or triggers `hook_abort`.
+- Search shapes include pipeline signature (`search:ls|grep`, `search:grep`)
+  while ignoring paths/patterns, preserving near-identical grouping.
+
 ### 2026-12-18 — harness: abort repeated blocked call shapes
 - Blocked calls are counted per shape. After two further blocked attempts a
   third blocked attempt aborts the run with `HookAbortError` ("stopping the

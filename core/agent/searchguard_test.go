@@ -60,18 +60,24 @@ func TestSearchGuardUnbounded(t *testing.T) {
 
 func TestBashShape(t *testing.T) {
 	cases := map[string]string{
-		"find / -xdev -name x":                  "Bash|find",
-		"grep -rl foo /go/src/github.com/uidbz": "Bash|grep",
-		"go test ./...":                         "Bash|go test",
-		"ls ~":                                  "Bash|ls",
-		"ls /repo | grep foo":                   "Bash|ls",
-		"cd /repo && ls | grep foo":             "Bash|ls",
-		"go test ./... | grep FAIL":             "Bash|go test",
+		"find / -xdev -name x":                         "Bash|search:find",
+		"grep -rl foo /go/src/github.com/uidbz":        "Bash|search:grep",
+		"go test ./...":                                "Bash|go test",
+		"ls ~":                                         "Bash|ls ~",
+		"ls /repo | grep foo":                          "Bash|search:ls|grep",
+		"cd /repo && ls | grep foo":                    "Bash|search:ls|grep",
+		"ls /repo | sort > /tmp/a; diff /tmp/a /tmp/b": "Bash|ls /repo",
+		"go test ./... | grep FAIL":                    "Bash|go test",
 	}
 	for cmd, want := range cases {
 		if got := bashShape(cmd); got != want {
 			t.Errorf("bashShape(%q) = %q, want %q", cmd, got, want)
 		}
+	}
+	// Different paths must not share a plain-ls shape (a diff exit 1 on one
+	// directory cannot poison listing another directory).
+	if a, b := bashShape("ls /one/path | sort; diff /tmp/a /tmp/b"), bashShape("ls /two/path | sort; diff /tmp/a /tmp/b"); a == b {
+		t.Fatalf("unrelated ls paths share shape %q", a)
 	}
 }
 
@@ -82,12 +88,15 @@ func TestBashShellSearchOneStrike(t *testing.T) {
 		"find /repo -name '*.go'",
 		"grep -rn foo /repo",
 		"rg foo /repo",
+		"ls -R /repo",
 	} {
 		if !isBashShellSearch(cmd) {
 			t.Errorf("isBashShellSearch(%q) = false", cmd)
 		}
 	}
 	for _, cmd := range []string{
+		"ls /repo | sort > /tmp/a; ls /other | sort > /tmp/b; diff /tmp/a /tmp/b",
+		"ls -la /repo",
 		"go test ./... | grep FAIL",
 		"go test ./...",
 		"git status",
@@ -96,6 +105,19 @@ func TestBashShellSearchOneStrike(t *testing.T) {
 		if isBashShellSearch(cmd) {
 			t.Errorf("isBashShellSearch(%q) = true", cmd)
 		}
+	}
+	// A compound ls/diff failure must not block an unrelated ls command.
+	g0 := newRepeatGuard()
+	g0.cwd = "/var/lib/anneal/work"
+	h0 := &dive.HookContext{
+		Call:   &llm.ToolUseContent{ID: "d1", Name: "Bash", Input: json.RawMessage(`{"command":"ls /one/path | sort > /tmp/a; diff /tmp/a /tmp/b"}`)},
+		Result: &dive.ToolCallResult{Result: dive.NewToolResultError("Exit code 1")},
+	}
+	if err := g0.hook()(context.Background(), h0); err != nil {
+		t.Fatal(err)
+	}
+	if msg := g0.preCheck("Bash", []byte(`{"command":"ls -la /two/path"}`)); msg != "" {
+		t.Fatalf("unrelated ls blocked after diff failure: %q", msg)
 	}
 
 	g := newRepeatGuard()

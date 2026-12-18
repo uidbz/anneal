@@ -280,12 +280,11 @@ func isSearchCommand(name string) bool {
 	return false
 }
 
-// isShellSearchCommand lists the shell utilities that should be replaced by
-// Glob/Grep/ListDirectory when a call fails. du is omitted: it measures
-// sizes rather than searching for files.
-func isShellSearchCommand(name string) bool {
+// isPipelineSearchFilter reports whether name filters a listing/search
+// pipeline such as "ls ... | grep ...".
+func isPipelineSearchFilter(name string) bool {
 	switch name {
-	case "find", "grep", "egrep", "fgrep", "rg", "fd", "tree", "ls":
+	case "find", "grep", "egrep", "fgrep", "rg", "fd", "tree":
 		return true
 	}
 	return false
@@ -297,6 +296,102 @@ func isSetupCommand(name string) bool {
 		return true
 	}
 	return false
+}
+
+// splitShellPipelines splits a shell script into compound commands at
+// unquoted ";", newline, "&&", "||", or background "&", preserving single
+// pipes inside each command.
+func splitShellPipelines(command string) []string {
+	rs := []rune(command)
+	var out []string
+	var b strings.Builder
+	var quote rune
+	flush := func() {
+		if strings.TrimSpace(b.String()) != "" {
+			out = append(out, b.String())
+			b.Reset()
+		}
+	}
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		if quote != 0 {
+			b.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+			b.WriteRune(r)
+		case ';', '\n':
+			flush()
+		case '&':
+			switch {
+			case i+1 < len(rs) && rs[i+1] == '&':
+				i++
+				flush()
+			case strings.HasSuffix(b.String(), ">"):
+				// Redirection like 2>&1: not a command separator.
+				b.WriteRune(r)
+			default:
+				flush()
+			}
+		case '|':
+			if i+1 < len(rs) && rs[i+1] == '|' {
+				i++
+				flush()
+			} else {
+				b.WriteRune(r)
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	flush()
+	return out
+}
+
+// splitShellStages splits one pipeline into its unquoted "|" stages.
+func splitShellStages(pipeline string) []string {
+	rs := []rune(pipeline)
+	var out []string
+	var b strings.Builder
+	var quote rune
+	flush := func() {
+		if strings.TrimSpace(b.String()) != "" {
+			out = append(out, b.String())
+			b.Reset()
+		}
+	}
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		if quote != 0 {
+			b.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch r {
+		case '\'', '"':
+			quote = r
+			b.WriteRune(r)
+		case '|':
+			if i+1 < len(rs) && rs[i+1] == '|' {
+				b.WriteRune(r)
+				b.WriteRune(r)
+				i++
+			} else {
+				flush()
+			}
+		default:
+			b.WriteRune(r)
+		}
+	}
+	flush()
+	return out
 }
 
 // leadingCommand returns the fields of the first real command in a shell
@@ -315,16 +410,67 @@ func leadingCommand(command string) []string {
 	return nil
 }
 
-// isBashShellSearch reports whether a shell command is a file-listing/search
-// command (including "ls ... | grep ...", find, rg, ...). Such calls should
-// switch to Glob/Grep/ListDirectory after the first failure instead of
-// retrying shell shapes.
-func isBashShellSearch(command string) bool {
-	fields := leadingCommand(command)
-	if len(fields) == 0 {
-		return false
+// bashSearchSignature identifies actual shell search/list commands and
+// returns a coarse shape ignoring paths and patterns:
+//
+//	grep/rg/find/fd/tree            -> the command name
+//	ls [flags] | grep/rg/...        -> "ls|grep", "ls|rg", ...
+//	ls -R                           -> "ls -R" (with |filter when piped)
+//
+// Plain "ls" listings and compound commands ending in diff/wc/sort do not
+// count as searches: a "diff exit 1" or "ls path | sort" must not block later
+// unrelated ls calls.
+func bashSearchSignature(command string) string {
+	for _, pipe := range splitShellPipelines(command) {
+		stages := splitShellStages(pipe)
+		if len(stages) == 0 {
+			continue
+		}
+		fields := commandFields(stages[0])
+		if len(fields) == 0 {
+			continue
+		}
+		first := filepath.Base(fields[0])
+		if isSetupCommand(first) {
+			continue
+		}
+		switch {
+		case isPipelineSearchFilter(first):
+			return first
+		case first == "ls":
+			recursive := hasUpperRecursive(fields[1:])
+			filter := ""
+			for _, st := range stages[1:] {
+				sf := commandFields(st)
+				if len(sf) == 0 {
+					continue
+				}
+				if name := filepath.Base(sf[0]); isPipelineSearchFilter(name) {
+					filter = name
+					break
+				}
+			}
+			if filter != "" {
+				if recursive {
+					return "ls -R|" + filter
+				}
+				return "ls|" + filter
+			}
+			if recursive {
+				return "ls -R"
+			}
+		}
+		return ""
 	}
-	return isShellSearchCommand(filepath.Base(fields[0]))
+	return ""
+}
+
+// isBashShellSearch reports whether a shell command is a real file-search
+// command ("ls ... | grep ...", find, grep, rg, recursive ls, ...). Such
+// calls should switch to Glob/Grep/ListDirectory after the first failure
+// instead of retrying shell shapes.
+func isBashShellSearch(command string) bool {
+	return bashSearchSignature(command) != ""
 }
 
 func isBashShellSearchInput(raw []byte) bool {
@@ -458,14 +604,26 @@ func isBroadSearch(tool string, raw []byte, cwd string) bool {
 }
 
 // bashShape normalizes a shell command to its command family so repeated
-// failures with slightly changed arguments share a counter. Leading setup
-// commands such as "cd dir &&" are skipped.
+// failures with slightly changed arguments share a counter. Shell searches
+// use their coarse pipeline signature; plain ls keeps the full invocation
+// (so a failed diff/list command on one path does not block another path).
+// Leading setup commands such as "cd dir &&" are skipped.
 func bashShape(command string) string {
+	if sig := bashSearchSignature(command); sig != "" {
+		return "Bash|search:" + sig
+	}
 	fields := leadingCommand(command)
 	if len(fields) == 0 {
 		return "Bash|"
 	}
 	first := filepath.Base(fields[0])
+	if first == "ls" {
+		out := "Bash|" + strings.Join(fields, " ")
+		if len(out) > 240 {
+			out = out[:240]
+		}
+		return out
+	}
 	if isSearchCommand(first) {
 		return "Bash|" + first
 	}

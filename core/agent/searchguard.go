@@ -478,6 +478,23 @@ func isBashShellSearchInput(raw []byte) bool {
 	return isBashShellSearch(rawString(m, "command"))
 }
 
+// isBashListing reports whether a Bash command is an ls-based listing or
+// listing/diff pipeline. These are not one-strike search shapes, but when
+// blocked the model should switch to ListDirectory/Grep/Read instead of
+// rephrasing the shell pipeline.
+func isBashListing(command string) bool {
+	fields := leadingCommand(command)
+	if len(fields) == 0 {
+		return false
+	}
+	return filepath.Base(fields[0]) == "ls"
+}
+
+func isBashListingInput(raw []byte) bool {
+	m := decodeRawObject(raw)
+	return isBashListing(rawString(m, "command"))
+}
+
 type bashSearch struct {
 	cmd   string
 	paths []string

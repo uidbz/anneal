@@ -154,6 +154,43 @@ func TestBashShellSearchOneStrike(t *testing.T) {
 	}
 }
 
+func TestBashListingBlockSuggestsToolsAndAbortsOnRepeat(t *testing.T) {
+	g := newRepeatGuard()
+	g.cwd = "/var/lib/anneal/work"
+	hook := g.hook()
+	cmd1 := `{"command":"ls /repo | sort > /tmp/a; diff /tmp/a /tmp/b"}`
+	cmd2 := `{"command":"ls /repo | sort > /tmp/a && diff /tmp/a /tmp/b"}`
+	for i, raw := range []string{cmd1, cmd2} {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: "l", Name: "Bash", Input: json.RawMessage(raw)},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultError("Exit code 1")},
+		}
+		if err := hook(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+		if got := toolResultText(h.Result.Result); !strings.Contains(got, "ListDirectory") || !strings.Contains(got, "Grep") {
+			t.Fatalf("listing failure %d hint missing tool names: %q", i+1, got)
+		}
+	}
+	// The rephrased pipeline shares the same shape and is blocked with a
+	// tool-switch instruction, not a generic "change path/filters".
+	if msg := g.preCheck("Bash", json.RawMessage(cmd2)); !strings.HasPrefix(msg, guardBlockPrefix) ||
+		!strings.Contains(msg, "ListDirectory") || !strings.Contains(msg, "Grep") ||
+		!strings.Contains(msg, "Do not rephrase") {
+		t.Fatalf("listing block hint missing: %q", msg)
+	}
+	// Retrying the blocked shape aborts immediately.
+	r := &Runner{}
+	err := r.guardedPreTool(g)(context.Background(), &dive.HookContext{
+		Tool: &captureTool{},
+		Call: &llm.ToolUseContent{Name: "Bash", Input: json.RawMessage(cmd2)},
+	})
+	var abort *dive.HookAbortError
+	if !errors.As(err, &abort) {
+		t.Fatalf("blocked listing repeat did not abort: %v", err)
+	}
+}
+
 func TestRepeatGuardSameSearchShape(t *testing.T) {
 	g := newRepeatGuard()
 	g.cwd = "/var/lib/anneal/work"

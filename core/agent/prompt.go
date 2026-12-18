@@ -69,10 +69,12 @@ Search bounded:
   directory?) or report what you checked instead of scanning the filesystem.
 - If a tool result says a call shape already failed or is blocked, change the
   path/filters or tool immediately; do not retry the same shape with only a
-  different pattern. If a call is blocked, never resend the same call or shape:
-  switch tools, or stop and report what you found and what is blocked.
-  Repeating a blocked shape ends the run. Ask the user for a hint when you still
-  do not know where to look.
+  different pattern. If a Bash ls/diff or search pipeline is blocked, switch
+  to ListDirectory, Grep, or Read (or Glob for filenames) on that first block
+  instead of rephrasing the pipeline. If any call is blocked, never resend the
+  same call or shape: switch tools, or stop and report what you found and what
+  is blocked. Repeating a blocked shape ends the run. Ask the user for a hint
+  when you still do not know where to look.
 
 Learning loop:
 - When the user corrects you, states a preference, or you discover a durable

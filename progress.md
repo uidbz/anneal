@@ -52,6 +52,13 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-19 — harness: listing blocks name ListDirectory/Grep; retry aborts
+- Blocked Bash `ls`/diff pipeline results now explicitly tell the model to
+  switch to `ListDirectory`/`Grep`/`Read` instead of rephrasing the pipeline.
+- The first blocked attempt returns the block message; retrying the same
+  blocked shape again aborts immediately with `hook_abort`, so rephrasing a
+  blocked pipeline cannot loop.
+
 ### 2026-12-18 — harness: refine Bash search detection and shape keys
 - Shell-search detection now parses compound/pipeline stages: only real
   search commands (`find`, `grep`, `rg`, `fd`, `tree`, recursive `ls`) and

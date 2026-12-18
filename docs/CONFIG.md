@@ -185,12 +185,13 @@ hint) instead of retrying shell pipelines. Shell-search shapes are coarse
 (utility family ignoring paths/patterns); plain `ls` and compound commands
 such as `ls ... | sort > /tmp/a; diff ...` are not shell-search shapes and use
 the normal two-strike path, with a per-invocation `ls` shape so one failed
-`diff` cannot block unrelated listings. Grep shape is
+`diff` cannot block unrelated listings. When an `ls`/`diff` pipeline is
+blocked, the result tells the model to switch to `ListDirectory`/`Grep`/`Read`
+instead of rephrasing the pipeline. Grep shape is
 path + glob + type filters (the pattern is ignored, so changing only the regex
-does not reset the guard); other Bash shapes are the command family. A call
-shape that was already blocked may be attempted again at most twice; a third
-blocked attempt aborts the run with a clear error instead of letting the model
-loop. Filesystem-wide
+does not reset the guard); other Bash shapes are the command family. The first
+blocked attempt returns the block message; retrying the same blocked shape
+again aborts the run with a clear error instead of looping. Filesystem-wide
 scans (`find /`, `grep -r /`, `/home`, `/go/src`, ...) are rejected outright,
 broad searches outside the working directory are budgeted to three per run,
 and searches over five seconds add a "narrow it or ask the user" reminder.

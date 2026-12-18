@@ -14,11 +14,11 @@ import (
 const (
 	longSearchThreshold = 5 * time.Second
 
-	// maxBlockedShapeRetries is how many times a call shape may be blocked
-	// again before the guard aborts the run. Models that ignore the block
-	// message used to loop 10-20+ times on the same blocked Bash call; two
-	// more chances to adapt are enough.
-	maxBlockedShapeRetries = 2
+	// maxBlockedShapeRetries is how many additional blocked attempts are
+	// tolerated before the guard aborts the run. One blocked result is
+	// delivered so the model can adapt (switch tools/report); retrying the
+	// same blocked shape again ends the run instead of looping.
+	maxBlockedShapeRetries = 1
 )
 
 // repeatGuard catches the issue #13 pattern: the model retries the same
@@ -89,8 +89,14 @@ func (g *repeatGuard) decide(tool string, input []byte) guardDecision {
 			}
 		}
 		if n >= 2 {
+			if tool == "Bash" && isBashListingInput(input) {
+				return guardDecision{
+					message:  fmt.Sprintf("%sthis Bash ls/diff call shape has already failed %d times. Do not rephrase the pipeline: use ListDirectory for directory listings and Grep or Read to inspect or compare files, or ask the user for a hint.", guardBlockPrefix, n),
+					blockKey: key,
+				}
+			}
 			return guardDecision{
-				message:  fmt.Sprintf("%sthis %s call shape has already failed %d times. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", guardBlockPrefix, tool, n),
+				message:  fmt.Sprintf("%sthis %s call shape has already failed %d times. Change the path/filters or switch to Read/Grep/Glob/ListDirectory; if you still do not know where to look, ask the user for a hint.", guardBlockPrefix, tool, n),
 				blockKey: key,
 			}
 		}
@@ -185,15 +191,20 @@ func (g *repeatGuard) hook() dive.PostToolUseFailureHook {
 		var msg string
 		if guarded {
 			shellSearch := name == "Bash" && isBashShellSearchInput(hctx.Call.Input)
+			listing := name == "Bash" && isBashListingInput(hctx.Call.Input)
 			switch {
 			case shellSearch && n == 1:
 				msg = "This Bash search call failed. Do not retry it with another ls/grep/find pipeline or a slightly different pattern: switch to the Grep, Glob, or ListDirectory tool with a path and filter, or ask the user for a hint."
 			case shellSearch:
 				msg = fmt.Sprintf("This Bash search shape has failed %d times; do not retry it. Use the Grep, Glob, or ListDirectory tool instead, or ask the user for a hint.", n)
+			case listing && n == 1:
+				msg = "This Bash ls/diff listing call failed. Do not rephrase the pipeline: use ListDirectory to list directories and Grep or Read to inspect or compare files, or ask the user for a hint."
+			case listing:
+				msg = fmt.Sprintf("This Bash ls/diff call shape has failed %d times; the next call with the same shape will be blocked. Switch to ListDirectory, Grep, or Read instead of rephrasing the pipeline.", n)
 			case n == 1:
 				msg = fmt.Sprintf("This %s call failed. Do not retry the same call shape with a slightly different pattern: narrow the path/filters, switch tools, or stop and ask the user for a hint.", name)
 			default:
-				msg = fmt.Sprintf("This %s call shape has failed %d times; the next call with the same shape will be blocked. Change the path/filters or switch tools; if you still do not know where to look, ask the user for a hint.", name, n)
+				msg = fmt.Sprintf("This %s call shape has failed %d times; the next call with the same shape will be blocked. Change the path/filters or switch to Read/Grep/Glob/ListDirectory; if you still do not know where to look, ask the user for a hint.", name, n)
 			}
 		} else {
 			msg = fmt.Sprintf("This %s call failed the same way %d times. Do not retry the same call shape: change the arguments, pass the required context, or switch tools (Read/Grep/Glob).", name, n)

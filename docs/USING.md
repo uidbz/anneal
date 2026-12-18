@@ -169,9 +169,11 @@ Two guards run in the harness in addition to the permission rules:
   the next same-shape shell search is blocked and the model is told to switch
   to `Grep`, `Glob`, or `ListDirectory` with a path/filter, or ask the user for
   a hint. Plain `ls` and compound `ls | sort; diff` commands are not treated
-  as shell searches and get their own per-invocation shape. If the model keeps
-  sending an already-blocked call shape (two more blocked attempts), the
-  harness aborts the run with an error instead of looping.
+  as shell searches and get their own per-invocation shape; when one is
+  blocked, the result tells the model to switch to `ListDirectory`,
+  `Grep`/`Read` instead of rephrasing the pipeline. The first blocked attempt
+  returns the block message; retrying the same blocked shape again aborts the
+  run with an error instead of looping.
 - **Bounded searches.** Filesystem-wide scans such as `find /`, `grep -r /`,
   `Grep`/`Glob`/`ListDirectory` on `/` or high-level trees (`/home`, `/go/src`,
   ...) are rejected before permission or execution. Broad searches outside the

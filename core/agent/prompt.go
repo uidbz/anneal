@@ -29,6 +29,9 @@ Working style:
   with a cd into the project.
 - Prefer the smallest correct change; match the surrounding code's style.
 - Use the tools for everything file-related; never invent file contents.
+- Never rerun a successful Bash command whose output is unchanged: two
+  byte-identical results mean the state is static; move on to the next blocker
+  or change approach.
 - Run tests/builds to verify changes when available, and report results honestly.
 - Keep a turn bounded: a handful of tool calls, a todo checkpoint, then report.
   Long single turns risk the turn budget; continue in a follow-up turn instead.

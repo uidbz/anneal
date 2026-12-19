@@ -191,7 +191,10 @@ instead of rephrasing the pipeline. Grep shape is
 path + glob + type filters (the pattern is ignored, so changing only the regex
 does not reset the guard); other Bash shapes are the command family. The first
 blocked attempt returns the block message; retrying the same blocked shape
-again aborts the run with a clear error instead of looping. Filesystem-wide
+again aborts the run with a clear error instead of looping. Successful Bash
+calls are also checked for static results: two byte-identical outputs add a
+warning to the second result, and another call with the same command is
+blocked with "result is static; move on to the next blocker". Filesystem-wide
 scans (`find /`, `grep -r /`, `/home`, `/go/src`, ...) are rejected outright,
 broad searches outside the working directory are budgeted to three per run,
 and searches over five seconds add a "narrow it or ask the user" reminder.

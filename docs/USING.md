@@ -158,7 +158,7 @@ result. The upstream request for a structured error is
 
 ### Search and retry guards
 
-Two guards run in the harness in addition to the permission rules:
+The harness runs these guards in addition to the permission rules:
 
 - **Repeated failing shape.** A failed `Grep` or `Bash` call gets a warning in
   the tool result. After two failures with the same shape (for Grep: same
@@ -174,6 +174,10 @@ Two guards run in the harness in addition to the permission rules:
   `Grep`/`Read` instead of rephrasing the pipeline. The first blocked attempt
   returns the block message; retrying the same blocked shape again aborts the
   run with an error instead of looping.
+- **Static successful output.** Two successful Bash calls with the same command
+  and byte-identical output add a "result is static; move on to the next
+  blocker" warning to the second result. The next call with that command is
+  blocked before execution; a changed output or a failure resets the check.
 - **Bounded searches.** Filesystem-wide scans such as `find /`, `grep -r /`,
   `Grep`/`Glob`/`ListDirectory` on `/` or high-level trees (`/home`, `/go/src`,
   ...) are rejected before permission or execution. Broad searches outside the

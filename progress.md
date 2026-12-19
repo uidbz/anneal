@@ -52,6 +52,14 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-19 — harness: block static successful Bash results
+- Successful Bash calls are tracked by command/working-dir and output hash.
+  Two consecutive byte-identical outputs append a "result is static; move on
+  to the next blocker" warning to the second result; the next call with that
+  command is blocked before execution. Changed output or a failure resets the
+  counter; repeated blocked retries feed the existing hook_abort escalation.
+- Prompt and docs tell the model not to rerun unchanged verification commands.
+
 ### 2026-12-19 — gui: inline outcome details (avoid modal GPU blur crash)
 - Clicking Details on a stopped-turn card opened a modal Fyne dialog; its
   blur overlay triggered an amdgpu gfx ring timeout in the GUI process

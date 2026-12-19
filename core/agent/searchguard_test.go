@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,75 @@ func TestBashListingBlockSuggestsToolsAndAbortsOnRepeat(t *testing.T) {
 	var abort *dive.HookAbortError
 	if !errors.As(err, &abort) {
 		t.Fatalf("blocked listing repeat did not abort: %v", err)
+	}
+}
+
+func TestStaticBashOutputBlocked(t *testing.T) {
+	g := newRepeatGuard()
+	post := g.postHook()
+	input := json.RawMessage(`{"command":"git status --short"}`)
+	run := func(id, output string) *dive.HookContext {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: id, Name: "Bash", Input: input},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultText(output)},
+		}
+		if err := post(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h1 := run("1", " M main.go\n")
+	if got := toolResultText(h1.Result.Result); strings.Contains(got, "byte-identical") {
+		t.Fatalf("static warning after first result: %q", got)
+	}
+	h2 := run("2", " M main.go\n")
+	if got := toolResultText(h2.Result.Result); !strings.Contains(got, "byte-identical output 2 times") ||
+		!strings.Contains(got, "move on to the next blocker") {
+		t.Fatalf("static warning missing on second identical result: %q", got)
+	}
+	msg := g.preCheck("Bash", input)
+	if !strings.HasPrefix(msg, guardBlockPrefix) || !strings.Contains(msg, "static") ||
+		!strings.Contains(msg, "move on") {
+		t.Fatalf("static Bash call not blocked: %q", msg)
+	}
+	// Changing output means the result is not static; a fresh call key is
+	// allowed and an oscillation resets the repeat count.
+	g2 := newRepeatGuard()
+	post2 := g2.postHook()
+	cmd := json.RawMessage(`{"command":"stat /tmp/x"}`)
+	for i, out := range []string{"a", "b", "a"} {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: fmt.Sprintf("s%d", i), Name: "Bash", Input: cmd},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultText(out)},
+		}
+		if err := post2(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if msg := g2.preCheck("Bash", cmd); msg != "" {
+		t.Fatalf("changing output was treated as static: %q", msg)
+	}
+	// A failed run clears the static history for that call.
+	g3 := newRepeatGuard()
+	post3, fail3 := g3.postHook(), g3.hook()
+	for i := 0; i < 2; i++ {
+		h := &dive.HookContext{
+			Call:   &llm.ToolUseContent{ID: fmt.Sprintf("c%d", i), Name: "Bash", Input: input},
+			Result: &dive.ToolCallResult{Result: dive.NewToolResultText("same")},
+		}
+		if err := post3(context.Background(), h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail := &dive.HookContext{
+		Call:   &llm.ToolUseContent{ID: "f", Name: "Bash", Input: input},
+		Result: &dive.ToolCallResult{Result: dive.NewToolResultError("exit status 1")},
+	}
+	if err := fail3(context.Background(), fail); err != nil {
+		t.Fatal(err)
+	}
+	if msg := g3.preCheck("Bash", input); msg != "" {
+		t.Fatalf("failure did not clear static history: %q", msg)
 	}
 }
 

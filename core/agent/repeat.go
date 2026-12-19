@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -21,22 +23,94 @@ const (
 	maxBlockedShapeRetries = 1
 )
 
+type staticOutputState struct {
+	hash string
+	n    int
+}
+
 // repeatGuard catches the issue #13 pattern: the model retries the same
 // failing call (sometimes with a slightly different pattern or command)
 // instead of changing approach. For Grep/Bash failures it counts by call
 // shape: the first failure adds a warning to the result, and after two
 // failures another call with the same shape is blocked before execution.
-// It also budgets broad filesystem searches and rejects unbounded ones.
+// It also detects successful Bash calls returning byte-identical output
+// (static results) and budgets broad filesystem searches or rejects
+// unbounded ones.
 type repeatGuard struct {
 	mu     sync.Mutex
 	counts map[string]int
 	blocks map[string]int
+	static map[string]staticOutputState
 	broad  int
 	cwd    string
 }
 
 func newRepeatGuard() *repeatGuard {
-	return &repeatGuard{counts: map[string]int{}, blocks: map[string]int{}}
+	return &repeatGuard{counts: map[string]int{}, blocks: map[string]int{}, static: map[string]staticOutputState{}}
+}
+
+// staticCallKey identifies a Bash invocation whose successful output can be
+// compared across repeats. Description changes are ignored; command and
+// working directory are kept.
+func staticCallKey(tool string, input []byte) string {
+	if tool != "Bash" {
+		return ""
+	}
+	m := decodeRawObject(input)
+	cmd := rawString(m, "command")
+	if cmd == "" {
+		return ""
+	}
+	return "Bash\x00" + rawString(m, "working_directory") + "\x00" + cmd
+}
+
+// noteSuccess records one successful Bash result. When two consecutive runs
+// of the same call return byte-identical output, the second result gets a
+// "result is static" warning; the next call is blocked by decide/check.
+func (g *repeatGuard) noteSuccess(tool string, input []byte, output string) string {
+	key := staticCallKey(tool, input)
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(output))
+	hash := hex.EncodeToString(sum[:])
+	g.mu.Lock()
+	if g.static == nil {
+		g.static = map[string]staticOutputState{}
+	}
+	st := g.static[key]
+	if st.hash == hash {
+		st.n++
+	} else {
+		st = staticOutputState{hash: hash, n: 1}
+	}
+	g.static[key] = st
+	g.mu.Unlock()
+	if st.n >= 2 {
+		return fmt.Sprintf("This %s call returned byte-identical output %d times in a row. The result is static: do not repeat it; move on to the next blocker or change approach.", tool, st.n)
+	}
+	return ""
+}
+
+func (g *repeatGuard) staticOutput(tool string, input []byte) (int, bool) {
+	key := staticCallKey(tool, input)
+	if key == "" {
+		return 0, false
+	}
+	g.mu.Lock()
+	st := g.static[key]
+	g.mu.Unlock()
+	return st.n, st.n >= 2
+}
+
+func (g *repeatGuard) resetStatic(tool string, input []byte) {
+	key := staticCallKey(tool, input)
+	if key == "" {
+		return
+	}
+	g.mu.Lock()
+	delete(g.static, key)
+	g.mu.Unlock()
 }
 
 type guardDecision struct {
@@ -75,6 +149,12 @@ func (g *repeatGuard) check(tool string, input []byte) (msg string, abort bool) 
 func (g *repeatGuard) decide(tool string, input []byte) guardDecision {
 	if msg := unboundedSearchMessage(tool, input); msg != "" {
 		return guardDecision{message: msg, blockKey: "unbounded|" + guardShape(tool, input)}
+	}
+	if n, static := g.staticOutput(tool, input); static {
+		return guardDecision{
+			message:  fmt.Sprintf("%sthis %s call already returned byte-identical output %d times; the result is static. Do not repeat it: move on to the next blocker or change approach.", guardBlockPrefix, tool, n),
+			blockKey: "static|" + staticCallKey(tool, input),
+		}
 	}
 	if isRepeatGuardedTool(tool) {
 		key := guardShape(tool, input)
@@ -173,6 +253,7 @@ func (g *repeatGuard) hook() dive.PostToolUseFailureHook {
 		}
 		_ = g.takeStart(hctx)
 		name := hctx.Call.Name
+		g.resetStatic(name, hctx.Call.Input)
 		guarded := isRepeatGuardedTool(name)
 		key := guardShape(name, hctx.Call.Input)
 		if !guarded {
@@ -215,11 +296,18 @@ func (g *repeatGuard) hook() dive.PostToolUseFailureHook {
 }
 
 // postHook adds a warning after a search that took several seconds, even if
-// it succeeded, so the model narrows the next search or asks the user.
+// it succeeded, so the model narrows the next search or asks the user. It
+// also flags successful Bash calls whose output is byte-identical to the
+// previous run so the model stops polling a static verification result.
 func (g *repeatGuard) postHook() dive.PostToolUseHook {
 	return func(_ context.Context, hctx *dive.HookContext) error {
 		if hctx == nil || hctx.Call == nil {
 			return nil
+		}
+		if hctx.Result != nil && hctx.Result.Result != nil && !isGuardBlockedResult(hctx.Result) {
+			if msg := g.noteSuccess(hctx.Call.Name, hctx.Call.Input, toolResultText(hctx.Result.Result)); msg != "" {
+				appendGuardContext(hctx, msg)
+			}
 		}
 		started := g.takeStart(hctx)
 		if started.IsZero() {

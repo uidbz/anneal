@@ -5,7 +5,74 @@ import (
 	"testing"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/widget"
 )
+
+func findButton(obj fyne.CanvasObject, label string) *widget.Button {
+	switch v := obj.(type) {
+	case *widget.Button:
+		if v.Text == label {
+			return v
+		}
+	case *fyne.Container:
+		for _, child := range v.Objects {
+			if b := findButton(child, label); b != nil {
+				return b
+			}
+		}
+	case *surface:
+		return findButton(v.content, label)
+	}
+	return nil
+}
+
+func findLabelContaining(obj fyne.CanvasObject, text string) *widget.Label {
+	switch v := obj.(type) {
+	case *widget.Label:
+		if strings.Contains(v.Text, text) {
+			return v
+		}
+	case *fyne.Container:
+		for _, child := range v.Objects {
+			if l := findLabelContaining(child, text); l != nil {
+				return l
+			}
+		}
+	case *surface:
+		return findLabelContaining(v.content, text)
+	}
+	return nil
+}
+
+func TestOutcomeDetailsExpandInline(t *testing.T) {
+	sh := newTestShell(t)
+	obj := sh.outcomeBlock(map[string]any{
+		"reason":  "hook_abort",
+		"next":    "input",
+		"error":   "blocked: repeated call shape",
+		"summary": "Stopped by the application · not run: Bash",
+		"tool_calls": []any{
+			map[string]any{"name": "Bash", "state": "not_started"},
+		},
+	})
+	btn := findButton(obj, "Details")
+	if btn == nil {
+		t.Fatal("Details button not found")
+	}
+	btn.OnTapped()
+	if btn.Text != "Hide details" {
+		t.Fatalf("button after expand = %q", btn.Text)
+	}
+	lbl := findLabelContaining(obj, "Tool calls:")
+	if lbl == nil || !strings.Contains(lbl.Text, "Reason: hook_abort") ||
+		!strings.Contains(lbl.Text, "Bash: not_started") {
+		t.Fatalf("inline details not populated: %+v", lbl)
+	}
+	btn.OnTapped()
+	if btn.Text != "Details" {
+		t.Fatalf("button after collapse = %q", btn.Text)
+	}
+}
 
 func TestToolResultUpdatesRowByID(t *testing.T) {
 	sh := newTestShell(t)

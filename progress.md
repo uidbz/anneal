@@ -52,6 +52,12 @@ Legend: mark `[~]` in progress, `[x]` done (note the commit hash in the notes be
 
 ## Notes (newest first)
 
+### 2026-12-19 — gui: inline outcome details (avoid modal GPU blur crash)
+- Clicking Details on a stopped-turn card opened a modal Fyne dialog; its
+  blur overlay triggered an amdgpu gfx ring timeout in the GUI process
+  (kernel log at 17:07) and the app exited. Details now expand/collapse
+  inline in the transcript, with no modal popup.
+
 ### 2026-12-19 — harness: listing blocks name ListDirectory/Grep; retry aborts
 - Blocked Bash `ls`/diff pipeline results now explicitly tell the model to
   switch to `ListDirectory`/`Grep`/`Read` instead of rephrasing the pipeline.

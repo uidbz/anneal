@@ -90,12 +90,34 @@ func (s *shell) outcomeBlock(out map[string]any) fyne.CanvasObject {
 	body := selectableLabel(str(out["summary"]), false)
 	cont := widget.NewButtonWithIcon("Continue", theme.MediaPlayIcon(), func() { s.b.continueRun() })
 	cont.Importance = widget.HighImportance
-	details := widget.NewButton("Details", func() { s.showText("turn outcome", outcomeDetails(out)) })
+
+	// Details expand inline instead of opening a modal dialog: Fyne's modal
+	// popup uses a GPU blur overlay, which crashed the GUI on this AMD/Wayland
+	// setup (amdgpu gfx ring timeout) when clicked.
+	detailLbl := selectableLabel("", true)
+	detailPanel := newSurface(colorCode,
+		container.New(&padLayout{l: spaceM, r: spaceM, t: spaceS, b: spaceS}, detailLbl)).
+		border(colorBorder, 1)
+	detailPanel.Hide()
+	box := container.NewVBox(title, body, detailPanel)
+	var details *widget.Button
+	details = widget.NewButton("Details", func() {
+		if detailPanel.Visible() {
+			detailPanel.Hide()
+			details.SetText("Details")
+		} else {
+			detailLbl.SetText(outcomeDetails(out))
+			detailPanel.Show()
+			details.SetText("Hide details")
+		}
+		box.Refresh()
+	})
 	details.Importance = widget.LowImportance
 	actions := container.New(&rowLayout{gap: spaceS}, details, cont)
+	box.Add(vgap(spaceXS))
+	box.Add(actions)
 	panel := newSurface(colorWarnWash,
-		container.New(&padLayout{l: spaceM, r: spaceM, t: spaceS, b: spaceS},
-			container.NewVBox(title, body, vgap(spaceXS), actions))).
+		container.New(&padLayout{l: spaceM, r: spaceM, t: spaceS, b: spaceS}, box)).
 		border(colorWarn, 1)
 	bar := newThemedRect(colorWarn, 3, 0)
 	return container.NewBorder(nil, nil,

@@ -17,6 +17,17 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// TestMain starts the package tokenless: the operator's shell may export
+// ANNEAL_AUTH_TOKEN (the deployed service uses it), and every test here
+// controls auth explicitly — TestAuthToken sets a token with t.Setenv, the
+// rest expect none. Without this, a stray exported token turns every
+// tokenless dial into a hello rejection, and TestTokenlessBindPolicy hangs:
+// a tokenized server accepts the wildcard bind the test expects refused.
+func TestMain(m *testing.M) {
+	os.Unsetenv("ANNEAL_AUTH_TOKEN")
+	os.Exit(m.Run())
+}
+
 // startTest boots the full app against a temp ANNEAL_HOME and serves the
 // protocol on a random loopback port. No LLM/tie connection is started.
 func startTest(t *testing.T, mutate func(s *Server)) (*Server, *client.Client) {

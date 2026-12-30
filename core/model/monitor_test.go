@@ -68,6 +68,29 @@ func TestProbeNowWrongService(t *testing.T) {
 	}
 }
 
+// A model server that enforces an API key must be probed with it: without
+// the header the probe gets a 401, which reads as wrong_service — and that
+// blocks every run even though the chat path authenticates fine.
+func TestProbeNowSendsAPIKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer s3cret" {
+			http.Error(w, `{"error":"missing or wrong API key"}`, http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":"m","meta":{"n_ctx":4096}}]}`))
+	}))
+	defer srv.Close()
+
+	p := testProvider(srv.URL + "/v1/chat/completions")
+	p.APIKey = "s3cret"
+	m := NewMonitor(p, nil)
+	m.ProbeNow()
+	if h := m.Current(); h.State != StateOnline {
+		t.Fatalf("health: %+v", h)
+	}
+}
+
 // Regression: net/http returns a nil response for transport errors. The probe
 // used to call resp.Body.Close() unconditionally and panicked whenever the
 // model server was down.

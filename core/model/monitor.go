@@ -77,6 +77,22 @@ func (m *Monitor) Provider() config.Provider {
 	return m.provider
 }
 
+// getModels GETs the model-list endpoint, presenting the provider's API key
+// when one is set. A model server that enforces a key (Strata does) answers
+// 401 to the bare probe, which reads as wrong_service — and wrong_service is
+// not usable, so every run would be blocked even though the chat path
+// authenticates fine.
+func (m *Monitor) getModels(endpoint, apiKey string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+	return m.client.Do(req)
+}
+
 func (m *Monitor) Current() Health {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -114,7 +130,7 @@ func (m *Monitor) ProbeNow() {
 	if err != nil {
 		h.State = StateWrongService
 		h.Error = err.Error()
-	} else if resp, err := m.client.Get(endpoint); err != nil {
+	} else if resp, err := m.getModels(endpoint, p.APIKey); err != nil {
 		// Redirect failures can return both a response and an error.
 		if resp != nil {
 			resp.Body.Close()

@@ -103,13 +103,17 @@ install: build
 	$(INSTALL) -m 0755 $(BIN)/anneald $(DESTDIR)$(BINDIR)/anneald
 	$(INSTALL) -m 0755 $(BIN)/anneal-gateway $(DESTDIR)$(BINDIR)/anneal-gateway
 	$(INSTALL) -m 0755 $(BIN)/annealctl $(DESTDIR)$(BINDIR)/annealctl
-	@# Point the launcher at the installed binary: a bare Exec=anneal resolves
+	$(INSTALL) -m 0644 assets/anneal.svg $(DESTDIR)$(ICONDIR)/anneal.svg
+	@# Desktop launches get no ANNEAL_AUTH_TOKEN from the display manager,
+	@# but anneald requires one; the wrapper reads it from ~/.anneal/
+	@# secrets.txt (mode 600) and execs the binary installed next to it.
+	$(INSTALL) -m 0755 assets/anneal-desktop.sh $(DESTDIR)$(BINDIR)/anneal-desktop
+	@# Point the launcher at the wrapper: a bare Exec=anneal resolves
 	@# through the desktop session's PATH, which may find an older install.
-	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/anneal|' \
-		-e 's|^TryExec=.*|TryExec=$(BINDIR)/anneal|' \
+	@sed -e 's|^Exec=.*|Exec=$(BINDIR)/anneal-desktop|' \
+		-e 's|^TryExec=.*|TryExec=$(BINDIR)/anneal-desktop|' \
 		assets/anneal.desktop > $(DESTDIR)$(APPDIR)/anneal.desktop
 	@chmod 0644 $(DESTDIR)$(APPDIR)/anneal.desktop
-	$(INSTALL) -m 0644 assets/anneal.svg $(DESTDIR)$(ICONDIR)/anneal.svg
 	@if [ -z "$(DESTDIR)" ] && command -v update-desktop-database >/dev/null 2>&1; then \
 		update-desktop-database $(APPDIR); \
 	fi

@@ -69,10 +69,25 @@ func main() {
 		log.Fatalf("anneal: pane missing: %v", err)
 	}
 
+	// The scripted-UI check runs against the local core even in remote mode:
+	// it compiles a driver UI, it does not need a backend.
+	if *scriptUI || *checkScriptUI {
+		a, err := coreapp.New()
+		if err != nil {
+			log.Fatalf("anneal: %v", err)
+		}
+		if err := runScriptUI(a, *checkScriptUI); err != nil {
+			log.Fatalf("anneal: %v", err)
+		}
+		return
+	}
+
 	// Remote mode: the GUI is a thin client over the wire protocol; no local
 	// core is constructed (one instance == one project, docs/USING.md).
+	// -check-ui still works here: it compiles the pane over the remote shell
+	// and exits instead of opening a window.
 	if cfg.UI.Backend != "" {
-		if err := runRemote(cfg, paneSrc, tok, *sendTask, *quitAfterRun); err != nil {
+		if err := runRemote(cfg, paneSrc, tok, *sendTask, *quitAfterRun, *checkUI); err != nil {
 			log.Fatalf("anneal: %v", err)
 		}
 		return
@@ -81,12 +96,6 @@ func main() {
 	a, err := coreapp.New()
 	if err != nil {
 		log.Fatalf("anneal: %v", err)
-	}
-	if *scriptUI || *checkScriptUI {
-		if err := runScriptUI(a, *checkScriptUI); err != nil {
-			log.Fatalf("anneal: %v", err)
-		}
-		return
 	}
 	if *checkUI {
 		if _, err := newScriptPane(nil, paneSrc,
@@ -132,7 +141,7 @@ func main() {
 }
 
 // runRemote boots the same shell against a remote anneald backend.
-func runRemote(cfg *config.Config, paneSrc, token, sendTask string, quitAfterRun bool) error {
+func runRemote(cfg *config.Config, paneSrc, token, sendTask string, quitAfterRun, checkUI bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	rb, err := dialRemote(ctx, "", cfg.UI.Backend, token)
@@ -144,6 +153,13 @@ func runRemote(cfg *config.Config, paneSrc, token, sendTask string, quitAfterRun
 	sh, err := newShell(nil, rb, cfg, fyneApp, win, paneSrc)
 	if err != nil {
 		return fmt.Errorf("UI: %w", err)
+	}
+	if checkUI {
+		// -check-ui in remote mode: newShell built the pane over the remote
+		// connection; that is the whole check — exit instead of opening a
+		// window (otherwise the gate hangs whenever a backend is configured).
+		fmt.Println("anneal: pane compiles")
+		return nil
 	}
 	sh.autoSend = sendTask
 	sh.autoQuit = quitAfterRun

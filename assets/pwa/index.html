@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101418">
+<meta name="color-scheme" content="dark light">
+<title>anneal</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="topbar">
+  <button id="btn-sessions" class="icon-btn" title="Sessions" aria-label="Sessions">☰</button>
+  <div id="title-wrap">
+    <span id="conn-dot" class="dot off" title="disconnected"></span>
+    <span id="session-title">anneal</span>
+  </div>
+  <span id="mode-badge" class="badge" hidden></span>
+  <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings">⚙</button>
+</header>
+
+<div id="banner" hidden></div>
+
+<main id="chat" aria-live="polite"></main>
+
+<div id="queue-tray" hidden></div>
+
+<footer id="composer">
+  <button id="btn-mic" class="icon-btn" title="Dictate" aria-label="Dictate" hidden>🎙</button>
+  <textarea id="input" rows="1" placeholder="Message anneal…" enterkeyhint="send"></textarea>
+  <button id="btn-send" class="icon-btn primary" title="Send" aria-label="Send">➤</button>
+  <button id="btn-stop" class="icon-btn danger" title="Stop" aria-label="Stop" hidden>■</button>
+</footer>
+
+<div id="statusbar">
+  <span id="st-conn">disconnected</span>
+  <span id="st-busy"></span>
+  <span id="st-ctx"></span>
+  <span id="st-provider"></span>
+</div>
+
+<dialog id="dlg-settings">
+  <form method="dialog">
+    <h3>Connection</h3>
+    <label>Server (WebSocket)
+      <input id="set-url" type="text" placeholder="wss://anneal.uid.bz/ws" spellcheck="false">
+    </label>
+    <label>Token
+      <input id="set-token" type="password" autocomplete="off" spellcheck="false">
+    </label>
+    <label class="row"><input id="set-tts-auto" type="checkbox"> Auto-speak finished replies</label>
+    <p class="hint">Leave the server empty to use this page's own host
+    (<code>wss://&lt;host&gt;/ws</code>). The token is the anneald hello token;
+    it is stored only on this device.</p>
+    <menu>
+      <button value="cancel">Cancel</button>
+      <button id="set-save" value="default">Save &amp; reconnect</button>
+    </menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-sessions">
+  <h3>Sessions</h3>
+  <div id="session-list"></div>
+  <menu>
+    <button id="sess-new">New session</button>
+    <button id="sess-close">Close</button>
+  </menu>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
